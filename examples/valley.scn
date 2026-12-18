@@ -1,0 +1,71 @@
+# A valley: a farm upriver, a mill in town, a bakery at the port, and a railway that comes
+# later. Run it with: glassbox-run --summary examples/valley.scn
+place farmstead
+place ford
+place town
+place port
+accounts 2
+network road speed 1
+network rail speed 1
+unitdef farm Farm
+unitdef mill Mill
+unitdef bakery Bakery
+mapdef Dust decay 0.3 diffuse 0.1
+mapdef Soil max 10
+agent Grain reach 3 timed          # a cart or a train gives up after 3 ticks on the way
+agent Flour reach 4 via road
+steps 40
+
+# Time 0: the graph, the units and what they start with.
+edge farmstead ford network road length 2
+edge ford town network road length 2
+edge town port network road length 3
+node farmstead Soil 8
+unit farm farmstead 1 as oldFarm
+unit mill town 1
+unit bakery port 1
+
+# The event stream: what changes, and when.
+at 10 edge farmstead town network rail length 3   # the railway opens: grain reaches the mill
+at 24 cut farmstead ford                          # the ford road is washed away
+at 28 node hillside Soil 6                        # a new place
+at 28 edge hillside town network rail length 2
+at 28 unit farm hillside 1
+at 34 remove unit oldFarm
+---
+unitRule farm
+    map Soil atLeast 1
+    agent Grain out 3
+    log Harvests
+end
+
+unitRule mill
+    agent Grain in 2
+    agent Flour out 2
+    log Milled
+end
+
+unitRule bakery
+    agent Flour in 1
+    global Bread out 1
+    log Baked
+end
+
+agentRule carts
+    condition resource=Grain
+    area Dust 0.5 0
+end
+
+# Meta-descriptors: the rules above stay as they are, these change them while they are active.
+meta expressTrains
+    when global Bread atLeast 6 account 1   # the town can afford better engines
+    network rail speed *=2
+end
+
+meta tarmac
+    requires expressTrains
+    at 30
+    network road speed *=1.5
+    map Dust decay 0.6
+    rule bakery out Bread *=2
+end

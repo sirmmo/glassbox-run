@@ -1,0 +1,20 @@
+[package]
+name = "glassbox-run"
+description = "A headless runner for GlassBox simulations on a graph that changes over time"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+keywords = ["glassbox", "simulation", "temporal-graph", "digital-twin"]
+categories = ["simulation", "command-line-utilities"]
+
+[lib]
+name = "glassbox_run"
+
+[[bin]]
+name = "glassbox-run"
+path = "src/main.rs"
+
+[dependencies]
+glassbox = "0.1"
