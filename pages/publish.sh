@@ -1,16 +1,15 @@
 #!/bin/sh
-# Puts pages/out on the gh-pages branch and pushes it.
+# Puts pages/out on the gh-pages branch of origin, as its only commit.
 set -eu
 cd "$(dirname "$0")/.."
+url="$(git remote get-url origin)"
+from="$(git rev-parse --short HEAD)"
 tmp="$(mktemp -d)"
-git worktree add -q --detach "$tmp"
+cp -r pages/out/. "$tmp"
 ( cd "$tmp"
-  git checkout -q --orphan gh-pages
-  git rm -rfq .
-  cp -r "$OLDPWD/pages/out/." .
+  git init -q
   git add -A
-  git commit -qm "Site built from $(git -C "$OLDPWD" rev-parse --short HEAD)"
-  git push -fq origin gh-pages )
-git worktree remove --force "$tmp"
-git branch -Dq gh-pages
+  git commit -qm "Site built from $from"
+  git push -fq "$url" HEAD:gh-pages )
+rm -rf "$tmp"
 echo "pushed gh-pages"
