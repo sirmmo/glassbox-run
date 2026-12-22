@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glassbox-run</title>
+<meta name="description" content="A headless runner for GlassBox simulations on a graph that changes over time, and the specification of the GlassBox format.">
+<style>
+:root{--bg:#fbfaf7;--fg:#1f2328;--muted:#5d6570;--line:#dcd8cf;--soft:#f1eee7;--accent:#0b6e6e;--code:#3b2f1e}
+@media (prefers-color-scheme:dark){:root{--bg:#15181b;--fg:#e4e2dc;--muted:#9aa1a9;--line:#30363c;--soft:#1e2327;--accent:#5fc4c0;--code:#e6d5b8}}
+*{box-sizing:border-box}
+html{scroll-padding-top:4.5rem}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 Charter,"Bitstream Charter","Iowan Old Style",Georgia,serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+header nav{max-width:72rem;margin:0 auto;padding:.7rem 1.25rem;display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;align-items:baseline;font:15px/1.4 system-ui,sans-serif}
+header .name{font:600 16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);text-decoration:none;margin-right:auto}
+header a{color:var(--muted);text-decoration:none}
+header a:hover,header a[aria-current]{color:var(--accent)}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.25rem 5rem;display:grid;grid-template-columns:minmax(0,1fr);gap:3rem}
+main{min-width:0;max-width:48rem}
+h1{font-size:2.1rem;line-height:1.2;margin:2.6rem 0 1rem;text-wrap:balance}
+h2{font-size:1.4rem;margin:2.8rem 0 .8rem;padding-top:1.2rem;border-top:1px solid var(--line)}
+h3{font-size:1.1rem;margin:2rem 0 .5rem}
+p,ul,ol{margin:0 0 1rem}
+li{margin:.25rem 0}
+a{color:var(--accent)}
+code,pre{font:.86em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--code)}
+code{background:var(--soft);padding:.1em .3em;border-radius:3px}
+pre{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:.9rem 1rem;overflow-x:auto;margin:0 0 1.2rem}
+pre code{background:none;padding:0;font-size:1em}
+.table{overflow-x:auto;margin:0 0 1.3rem}
+table{border-collapse:collapse;width:100%;font:15px/1.5 system-ui,sans-serif}
+th,td{text-align:left;vertical-align:top;padding:.45rem .7rem .45rem 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);border-bottom-width:2px;white-space:nowrap}
+td code{white-space:nowrap}
+td:first-child code{white-space:pre-wrap}
+aside{display:none}
+@media (min-width:64rem){
+ .wrap.toc{grid-template-columns:15rem minmax(0,1fr)}
+ aside{display:block;position:sticky;top:4.5rem;align-self:start;max-height:calc(100vh - 5.5rem);overflow:auto;margin-top:3rem;font:14px/1.45 system-ui,sans-serif}
+ aside ul{list-style:none;margin:0;padding:0}
+ aside ul ul{padding-left:.9rem;margin:.1rem 0 .3rem}
+ aside a{color:var(--muted);text-decoration:none;display:block;padding:.18rem 0}
+ aside a:hover{color:var(--accent)}
+}
+footer{max-width:72rem;margin:0 auto;padding:1.5rem 1.25rem 3rem;border-top:1px solid var(--line);color:var(--muted);font:14px/1.5 system-ui,sans-serif}
+</style>
+</head>
+<body>
+<header><nav>
+<a class="name" href="./">glassbox-run</a>
+<a href="./" aria-current="page">Runner</a>
+<a href="format.html">Format</a>
+<a href="https://github.com/sirmmo/glassbox-run">GitHub</a>
+<a href="https://crates.io/crates/glassbox">glassbox crate</a>
+</nav></header>
+<div class="wrap">
+
+<main>
+<h1 id="glassbox-run">glassbox-run</h1>
+<p>Runs a <a href="https://crates.io/crates/glassbox">GlassBox</a>
+simulation from its first tick to its last with nobody at the controls:
+you give it the graph, the GlassBox elements on it (units, maps,
+resources, rules) and the agents, and it writes what happened.</p>
+<pre><code>cargo run --release -- examples/valley.scn             # the state after every tick, as JSON lines
+cargo run --release -- --summary examples/valley.scn   # a short text summary
+cargo test</code></pre>
+<p>Pure Rust, and <code>glassbox</code> is its only dependency. It needs
+Rust 1.75 or later.</p>
+<p>Three things are added to GlassBox's tick:</p>
+<ul>
+<li><strong>The graph changes over time.</strong> It is not a series of
+snapshots but a stream of timed events, as in Temporal Graph Networks
+(Rossi et al., 2020): <em>node-wise events</em> make a place or change
+its features, <em>interaction events</em> add an edge between two places
+(several per pair, one per network), <em>deletion events</em> remove
+them.</li>
+<li><strong>The GlassBox structures are stable, and change through
+meta-descriptors.</strong> A <code>meta</code> block is a named set of
+changes to networks, agents, maps and rules: a technology, a law, a
+season. The structures in force are the declared ones with the active
+meta-descriptors applied, so switching one off gives back exactly what
+was there.</li>
+<li><strong>Agents travel networks at a speed.</strong> An edge has a
+network and a length, a network has a speed, and an agent takes the
+quickest way within its reach.</li>
+</ul>
+<p>A run is deterministic: the same scenario gives the same output, bit
+for bit. On a graph of plain edges that does not change, a tick gives
+the same state as <code>glassbox::step</code>
+(<code>tests/conformance.rs</code> checks it on the scenarios GlassBox's
+JavaScript port is checked with, which this runner reads as they
+are).</p>
+<h2 id="a-scenario">A scenario</h2>
+<p>The whole format (files, every line, the tick, the output records, a
+grammar, and the behaviours that are still accidents) is in <a
+href="format.html">docs/FORMAT.md</a>; this is the short version.</p>
+<p>A scenario is declarations and events, a line <code>---</code>, then
+the GlassBox script. <a
+href="https://github.com/sirmmo/glassbox-run/blob/main/examples/valley.scn">examples/valley.scn</a>
+uses nearly all of it.</p>
+<h3 id="declarations">Declarations</h3>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>glassbox 0.2</code></td>
+<td>the format the file is written in</td>
+</tr>
+<tr>
+<td><code>places 5</code></td>
+<td>places <code>0</code> to <code>4</code></td>
+</tr>
+<tr>
+<td><code>place town</code></td>
+<td>a named place</td>
+</tr>
+<tr>
+<td><code>accounts 2</code></td>
+<td>how many accounts hold global resources (0 is the public one)</td>
+</tr>
+<tr>
+<td><code>network rail speed 2</code></td>
+<td>a network and the distance covered on it per tick (1 if not said; an
+edge that names a new network declares it)</td>
+</tr>
+<tr>
+<td><code>unitdef farm Farm</code></td>
+<td>a kind of unit</td>
+</tr>
+<tr>
+<td><code>mapdef Dust decay 0.3 diffuse 0.1 min 0 max 100</code></td>
+<td>a map</td>
+</tr>
+<tr>
+<td><code>resource Cash global</code></td>
+<td>a resource: <code>local</code>, <code>global</code> or
+<code>agent</code></td>
+</tr>
+<tr>
+<td><code>agent Flour reach 3 via road rail speed 1 store 10 timed nearest private</code></td>
+<td>an agent resource and how its agents travel (same as
+<code>resource Flour agent ...</code>)</td>
+</tr>
+<tr>
+<td><code>steps 40</code></td>
+<td>how many ticks to run</td>
+</tr>
+<tr>
+<td><code>include more.scn</code>, <code>rules economy.gbx</code></td>
+<td>more of these lines, or another script, from a file next to the
+scenario</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="events">Events</h3>
+<p>Every other line is an event. With <code>at &lt;time&gt;</code> in
+front it happens at that time; without, at time 0, in the order of the
+file. An event is in effect from the tick that starts at its time (times
+need not be whole: <code>at 2.5</code> is in effect from tick 3).</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>node town factor 0.5 Soil 4</code></td>
+<td>node-wise event: makes the place if there is none, then sets its
+features (its output factor and its values on maps). Also written
+<code>map Soil town 4</code>, <code>factor town 0.5</code></td>
+</tr>
+<tr>
+<td><code>offer mill cost 2 appeal *=1.5 reach 3</code></td>
+<td>how the units that take from a <code>nearest</code> agent weigh what
+this unit sends (see Agents)</td>
+</tr>
+<tr>
+<td><code>edge a b network rail length 3 oneway</code></td>
+<td>interaction event: adds the edge, or changes the one of that network
+between the two places. Network <code>default</code>, length 1 and both
+ways if not said; an edge that is there keeps its length and direction
+unless told (<code>oneway</code>, <code>twoway</code>)</td>
+</tr>
+<tr>
+<td><code>cut a b</code></td>
+<td>removes the edges between two places (<code>network rail</code>:
+that one only)</td>
+</tr>
+<tr>
+<td><code>remove node town</code></td>
+<td>removes a place, its edges and its units</td>
+</tr>
+<tr>
+<td><code>unit farm town 1 as oldFarm</code></td>
+<td>a unit: kind, place, account, and a name to call it by later</td>
+</tr>
+<tr>
+<td><code>remove unit oldFarm</code></td>
+<td>by name, or by number in the order they were made</td>
+</tr>
+<tr>
+<td><code>account crown</code></td>
+<td>makes an account with a name</td>
+</tr>
+<tr>
+<td><code>account 1 Cash 20</code>,
+<code>account crown Cash 20</code></td>
+<td>a global resource in an account</td>
+</tr>
+<tr>
+<td><code>stock oldFarm Flour 2</code></td>
+<td>a resource held by a unit</td>
+</tr>
+<tr>
+<td><code>meta railways</code>, <code>unmeta railways</code></td>
+<td>switches a meta-descriptor on or off</td>
+</tr>
+</tbody>
+</table></div>
+<p>Numbers that are set can be changed instead:
+<code>account 1 Cash +=100</code>, <code>factor town *=0.5</code>
+(<code>+=</code>, <code>-=</code>, <code>*=</code>,
+<code>/=</code>).</p>
+<p>The events are tried when the scenario is read, so a place misspelt
+in an event of time 900 is reported before the run, with its line.</p>
+<h3 id="script">Script</h3>
+<p>The script is GlassBox's (<code>unitRule</code>,
+<code>mapRule</code>, <code>agentRule</code>: see the <a
+href="https://github.com/sirmmo/lilienstern/blob/main/docs/SCRIPTING.md">language</a>),
+plus <code>meta</code> blocks:</p>
+<pre class="text"><code>meta railways
+    at 20                             # becomes active at time 20,
+    when global Science atLeast 50    # once this holds (in account 0, or `account 1`),
+    when metric Shipments atLeast 3   # and this (the metric&#39;s count in the tick before),
+    requires steam                    # and only after this other one
+    network rail speed *=2
+    agent Flour reach +=2             # also: speed, store, via &lt;networks&gt;, private|timed|nearest on|off
+    map Pollution decay 0.2           # also: diffuse, min, max
+    rule mustardFactory rate 5        # also: inputs, outputs, in &lt;R&gt;, out &lt;R&gt;, on, off
+end</code></pre>
+<p>A meta-descriptor with <code>at</code>, <code>when</code> or
+<code>requires</code> becomes active by itself, once, when all of them
+hold. One with none is switched by
+<code>at &lt;time&gt; meta &lt;name&gt;</code> events only.
+<code>rule &lt;name&gt;</code> changes every unit rule and map rule of
+that name: <code>inputs</code> and <code>outputs</code> everything it
+takes or gives, <code>in Flour</code> and <code>out Pollution</code> one
+resource or map, <code>off</code> stops it.</p>
+<h2 id="agents">Agents</h2>
+<p>GlassBox sends each agent resource to the nearest units that need it,
+counting steps along the graph. Here:</p>
+<ul>
+<li><p>crossing an edge takes
+<code>length / (network speed x agent speed)</code> ticks;</p></li>
+<li><p>an agent takes the quickest way over the networks it can use
+(<code>via</code>), and <code>reach</code> is the longest trip it makes,
+in ticks. A faster network brings more units within reach and can change
+which one is nearest;</p></li>
+<li><p>by default the load is there within the tick, as in GlassBox. A
+<code>timed</code> agent's load arrives after the whole ticks its trip
+takes (a trip of 2.5 ticks: 2 ticks later), and what is on its way to a
+unit counts against what the unit still asks for. A load on its way is
+not lost if its road is cut; it is if its unit is removed.</p></li>
+<li><p>by default each sender, in the order the units were made, gives
+to the units nearest to it, as in GlassBox: when there is more than
+enough, the first sender serves everyone in its reach. A
+<code>nearest</code> agent turns it round: every unit takes from the
+nearest sender in reach (the cheapest trips are served first). Use it
+when who supplies whom matters, as in <code>od.csv</code>.</p></li>
+<li><p>a sender of a <code>nearest</code> agent can have a standing, set
+by
+<code>offer &lt;unit&gt; cost &lt;n&gt; appeal &lt;n&gt; reach &lt;n&gt;</code>
+events: units take first from the sender with the least
+<code>(cost + time of the trip) / appeal</code>. The cost is what the
+load costs before it leaves, in ticks of travel; the appeal is how much
+it is wanted (1 if not said; with 0 nobody takes it). The trip alone is
+bounded by the agent's reach and, if the sender has one, by its own,
+whichever is less.</p></li>
+<li><p>what a sender cannot give in a tick is lost, as in GlassBox,
+unless the agent has <code>store &lt;n&gt;</code>: then the sender keeps
+up to <code>n</code> of it and offers it again in the next
+tick.</p></li>
+</ul>
+<p>A rule written <code>rate 10 together</code> runs for all its units
+on the same ticks; without <code>together</code> each unit has its own
+turn, as in GlassBox.</p>
+<p>Maps spread over all edges, whatever their network or direction.</p>
+<h2 id="output">Output</h2>
+<p>JSON lines. A <code>header</code> names what the indices mean
+(places, networks, maps, resources, metrics, unit kinds), and is written
+again when a place is added. Then one <code>tick</code> per tick: the
+events applied before it, the meta-descriptors in force, network speeds,
+edges (<code>[from, to, network, length, oneway]</code>), and GlassBox's
+state (maps, accounts, units, metrics, what agents delivered, what
+nobody took, what is on its way).</p>
+<pre><code>glassbox-run [--steps n] [--every n] [--final] [--summary] [--out file] [--check] &lt;scenario&gt;</code></pre>
+<h2 id="as-a-library">As a library</h2>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode rust"><code class="sourceCode rust"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> <span class="kw">mut</span> sim <span class="op">=</span> <span class="pp">glassbox_run::Sim::</span>load(<span class="st">&quot;examples/valley.scn&quot;</span>)<span class="op">?;</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="dv">0</span><span class="op">..</span>sim<span class="op">.</span>steps <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> events <span class="op">=</span> sim<span class="op">.</span>step()<span class="op">?;</span>          <span class="co">// events applied, then one tick</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="pp">println!</span>(<span class="st">&quot;{}&quot;</span><span class="op">,</span> <span class="pp">glassbox_run::output::</span>tick(<span class="op">&amp;</span>sim<span class="op">,</span> <span class="op">&amp;</span>events))<span class="op">;</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>sim.state</code> is a <code>glassbox::State</code>,
+<code>sim.graph</code> the graph as it is now, <code>sim.params</code>
+the structures in force and <code>sim.base</code> the ones declared.</p>
+<p>Licence: GPL-3.0-or-later, as GlassBox.</p>
+<h2 id="csv-tables">CSV tables</h2>
+<p><code>--csv &lt;dir&gt;</code> writes the run as tables instead of
+JSON lines:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>file</th>
+<th>rows</th>
+<th>columns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ticks.csv</code></td>
+<td>one per tick</td>
+<td>places, edges, units, active metas, <code>metric_*</code>,
+<code>delivered_*</code> / <code>undelivered_*</code> /
+<code>in_transit_*</code> per agent resource, <code>speed_*</code> per
+network, <code>sum_*</code> per map</td>
+</tr>
+<tr>
+<td><code>events.csv</code></td>
+<td>one per event applied</td>
+<td>the tick it took effect at, its line (<code>meta &lt;name&gt;</code>
+for one that switched on by itself)</td>
+</tr>
+<tr>
+<td><code>flows.csv</code></td>
+<td>one per unit that sent to another, per tick</td>
+<td>resource, the two units (index, name, place), amount, time on the
+way, length of the route, edges crossed</td>
+</tr>
+<tr>
+<td><code>od.csv</code></td>
+<td>one per pair of units, at the end</td>
+<td>the origin-destination matrix: <code>flows.csv</code> summed over
+the run, with the first and last tick and the means weighted by
+amount</td>
+</tr>
+<tr>
+<td><code>places.csv</code></td>
+<td>every <code>--every</code> ticks and at the end</td>
+<td>one row per place that holds a unit or a non-zero map: the maps, the
+number of units</td>
+</tr>
+<tr>
+<td><code>units.csv</code></td>
+<td>same</td>
+<td>name, unitdef, place, account, satisfaction, stock of each local and
+agent resource</td>
+</tr>
+<tr>
+<td><code>accounts.csv</code></td>
+<td>same</td>
+<td>the global resources of each account</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code>glassbox-run --csv out --every 10 examples/valley.scn</code></pre>
+<p>From Rust: <code>glassbox_run::csv::Tables</code>
+(<code>create</code>, <code>tick</code>, <code>snapshot</code>,
+<code>finish</code>); the flows of the last tick are in
+<code>Sim::flows</code>.</p>
+</main>
+</div>
+<footer>GPL-3.0-or-later. Built from the repository's README.md and docs/FORMAT.md.</footer>
+</body>
+</html>

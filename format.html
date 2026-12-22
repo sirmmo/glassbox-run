@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The GlassBox format</title>
+<meta name="description" content="A headless runner for GlassBox simulations on a graph that changes over time, and the specification of the GlassBox format.">
+<style>
+:root{--bg:#fbfaf7;--fg:#1f2328;--muted:#5d6570;--line:#dcd8cf;--soft:#f1eee7;--accent:#0b6e6e;--code:#3b2f1e}
+@media (prefers-color-scheme:dark){:root{--bg:#15181b;--fg:#e4e2dc;--muted:#9aa1a9;--line:#30363c;--soft:#1e2327;--accent:#5fc4c0;--code:#e6d5b8}}
+*{box-sizing:border-box}
+html{scroll-padding-top:4.5rem}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 Charter,"Bitstream Charter","Iowan Old Style",Georgia,serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+header nav{max-width:72rem;margin:0 auto;padding:.7rem 1.25rem;display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;align-items:baseline;font:15px/1.4 system-ui,sans-serif}
+header .name{font:600 16px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);text-decoration:none;margin-right:auto}
+header a{color:var(--muted);text-decoration:none}
+header a:hover,header a[aria-current]{color:var(--accent)}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.25rem 5rem;display:grid;grid-template-columns:minmax(0,1fr);gap:3rem}
+main{min-width:0;max-width:48rem}
+h1{font-size:2.1rem;line-height:1.2;margin:2.6rem 0 1rem;text-wrap:balance}
+h2{font-size:1.4rem;margin:2.8rem 0 .8rem;padding-top:1.2rem;border-top:1px solid var(--line)}
+h3{font-size:1.1rem;margin:2rem 0 .5rem}
+p,ul,ol{margin:0 0 1rem}
+li{margin:.25rem 0}
+a{color:var(--accent)}
+code,pre{font:.86em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--code)}
+code{background:var(--soft);padding:.1em .3em;border-radius:3px}
+pre{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:.9rem 1rem;overflow-x:auto;margin:0 0 1.2rem}
+pre code{background:none;padding:0;font-size:1em}
+.table{overflow-x:auto;margin:0 0 1.3rem}
+table{border-collapse:collapse;width:100%;font:15px/1.5 system-ui,sans-serif}
+th,td{text-align:left;vertical-align:top;padding:.45rem .7rem .45rem 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);border-bottom-width:2px;white-space:nowrap}
+td code{white-space:nowrap}
+td:first-child code{white-space:pre-wrap}
+aside{display:none}
+@media (min-width:64rem){
+ .wrap.toc{grid-template-columns:15rem minmax(0,1fr)}
+ aside{display:block;position:sticky;top:4.5rem;align-self:start;max-height:calc(100vh - 5.5rem);overflow:auto;margin-top:3rem;font:14px/1.45 system-ui,sans-serif}
+ aside ul{list-style:none;margin:0;padding:0}
+ aside ul ul{padding-left:.9rem;margin:.1rem 0 .3rem}
+ aside a{color:var(--muted);text-decoration:none;display:block;padding:.18rem 0}
+ aside a:hover{color:var(--accent)}
+}
+footer{max-width:72rem;margin:0 auto;padding:1.5rem 1.25rem 3rem;border-top:1px solid var(--line);color:var(--muted);font:14px/1.5 system-ui,sans-serif}
+</style>
+</head>
+<body>
+<header><nav>
+<a class="name" href="./">glassbox-run</a>
+<a href="./">Runner</a>
+<a href="format.html" aria-current="page">Format</a>
+<a href="https://github.com/sirmmo/glassbox-run">GitHub</a>
+<a href="https://crates.io/crates/glassbox">glassbox crate</a>
+</nav></header>
+<div class="wrap toc">
+<aside aria-label="Contents"><ul>
+<li><a href="#the-glassbox-format" id="toc-the-glassbox-format">The
+GlassBox format</a>
+<ul>
+<li><a href="#1-files" id="toc-1-files">1. Files</a></li>
+<li><a href="#2-lexical-rules" id="toc-2-lexical-rules">2. Lexical
+rules</a></li>
+<li><a href="#3-the-model" id="toc-3-the-model">3. The model</a></li>
+<li><a href="#4-scenario-declarations"
+id="toc-4-scenario-declarations">4. Scenario: declarations</a></li>
+<li><a href="#5-scenario-events" id="toc-5-scenario-events">5. Scenario:
+events</a></li>
+<li><a href="#6-script-rules" id="toc-6-script-rules">6. Script:
+rules</a></li>
+<li><a href="#7-script-meta-descriptors"
+id="toc-7-script-meta-descriptors">7. Script: meta-descriptors</a></li>
+<li><a href="#8-the-tick" id="toc-8-the-tick">8. The tick</a></li>
+<li><a href="#9-agents" id="toc-9-agents">9. Agents</a></li>
+<li><a href="#10-output" id="toc-10-output">10. Output</a></li>
+<li><a href="#11-decisions-and-limits"
+id="toc-11-decisions-and-limits">11. Decisions and limits</a></li>
+<li><a href="#12-grammar" id="toc-12-grammar">12. Grammar</a></li>
+</ul></li>
+</ul></aside>
+<main>
+<h1 id="the-glassbox-format">The GlassBox format</h1>
+<p>What a GlassBox run is written in, and what comes out of it: the
+scenario file, the rule script, the meta-descriptors, the tick they are
+run by, and the records of the run.</p>
+<p>This is <strong>format 0.2</strong>: what <code>glassbox-run</code>
+0.2.0 reads and writes, with the <code>glassbox</code> crate 0.1 for the
+rule language. It is taken from the code (<code>src/scenario.rs</code>,
+<code>src/meta.rs</code>, <code>src/engine.rs</code>,
+<code>src/sim.rs</code>, <code>src/output.rs</code>,
+<code>src/csv.rs</code>, and <code>script.rs</code> and
+<code>engine.rs</code> of the crate). What changed since 0.1, what was
+decided to keep, and what the rule language of the crate does
+differently is under <a href="#11-decisions-and-limits">Decisions and
+limits</a>.</p>
+<h2 id="1-files">1. Files</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Holds</th>
+<th>Read by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>scenario (<code>.scn</code>)</td>
+<td>declarations and events, then optionally a line <code>---</code> and
+a script</td>
+<td><code>glassbox-run &lt;file&gt;</code>,
+<code>include &lt;file&gt;</code></td>
+</tr>
+<tr>
+<td>script (<code>.gbx</code>)</td>
+<td>rule blocks and <code>meta</code> blocks only</td>
+<td><code>rules &lt;file&gt;</code>, or the part of a scenario after
+<code>---</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The extensions are a habit, not a rule: nothing looks at them. Files
+are UTF-8 text, one statement per line. <code>include</code> and
+<code>rules</code> take a path relative to the directory of the scenario
+that was given on the command line (also from an included file in
+another directory). Files may include each other 9 deep.</p>
+<p>An included file is a scenario like any other: its declarations and
+events are added where the <code>include</code> line stands, and it may
+end with its own <code>---</code> and script. All scripts are compiled
+in the order they were met, into one set of rules; <code>meta</code>
+blocks from all of them are compiled together, so one can require
+another from any file.</p>
+<p>A scenario says which format it is written in with a line
+<code>glassbox 0.2</code>, by habit its first. A runner refuses a file
+of a later version than it reads, and reads one of an earlier version,
+or one that names none, as its own. Script files carry no version: the
+line belongs before <code>---</code>.</p>
+<p>A scenario is the whole run: there is no other input. The same
+scenario gives the same output, bit for bit.</p>
+<h2 id="2-lexical-rules">2. Lexical rules</h2>
+<ul>
+<li>A line is split into words at spaces and tabs. There is no quoting
+and no line continuation: a name is one word and cannot hold a
+space.</li>
+<li><code>#</code> and <code>//</code> start a comment that runs to the
+end of the line, everywhere.</li>
+<li>Before <code>---</code>, the words a line has after everything that
+was understood are ignored, with a warning
+<code>file:line: ignored "&lt;words&gt;"</code>:
+<code>steps 40 years</code>, <code>edge a b lenght 3</code> (the edge is
+made, with length 1). Warnings are written to the standard error and
+kept in the output's header. A setting that is understood and cannot
+apply (<code>resource Cash global reach 3</code>) is still an error, and
+so is every unknown statement in a script.</li>
+<li>A word that is a whole number is never a name: <code>7</code> is the
+unit, or the account, made in that order. A unit or an account cannot be
+given such a name.</li>
+<li>Blank lines mean nothing. Indentation means nothing.</li>
+<li>Words are case-sensitive: <code>unitRule</code>,
+<code>atLeast</code>, <code>repeatAfter</code>.</li>
+<li>A number is what Rust's <code>f64</code> parser reads
+(<code>3</code>, <code>-0.5</code>, <code>1e3</code>), and must be
+finite. Counts (<code>places</code>, <code>accounts</code>,
+<code>steps</code>, an account number) are whole and not negative.</li>
+<li>A change (<em>op</em>) is one word: <code>5</code> or
+<code>=5</code> sets a value, <code>+=5</code>, <code>-=5</code>,
+<code>*=5</code>, <code>/=5</code> change the value there is.
+<code>/=0</code> is refused. Nothing may stand between the sign and the
+number.</li>
+<li>An error is reported as <code>file:line: message</code> and stops
+the run before its first tick. The events are all tried once when the
+scenario is read, so an event of time 900 that names a place that will
+not exist then is reported at once.</li>
+</ul>
+<h2 id="3-the-model">3. The model</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Thing</th>
+<th>What it is</th>
+<th>Declared by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>place</td>
+<td>a node of the graph; has an index (the order it was made), a name,
+an output factor (1) and a value on every map (0)</td>
+<td><code>places</code>, <code>place</code>, a <code>node</code>
+event</td>
+</tr>
+<tr>
+<td>network</td>
+<td>a kind of edge, with a speed: distance covered per tick</td>
+<td><code>network</code>, or the first edge that names it</td>
+</tr>
+<tr>
+<td>edge</td>
+<td>joins two places on one network, with a length; at most one per
+network between two places</td>
+<td><code>edge</code> event</td>
+</tr>
+<tr>
+<td>account</td>
+<td>holds the global resources; account 0 is the public one. Has a
+number (the order it was made) and perhaps a name</td>
+<td><code>accounts</code>, an <code>account &lt;name&gt;</code>
+event</td>
+</tr>
+<tr>
+<td>resource</td>
+<td><code>local</code> (held by a unit), <code>global</code> (held by
+the unit's account) or <code>agent</code> (sent to the units that need
+it)</td>
+<td><code>resource</code>, <code>agent</code>, or first use in a
+rule</td>
+</tr>
+<tr>
+<td>map</td>
+<td>a number per place, with decay, diffusion, a minimum and a
+maximum</td>
+<td><code>mapdef</code>, or first use in a rule</td>
+</tr>
+<tr>
+<td>unit kind</td>
+<td>what rules apply to</td>
+<td><code>unitdef</code> only</td>
+</tr>
+<tr>
+<td>unit</td>
+<td>one unit of a kind at a place, on an account; has a stock of each
+local and agent resource and a satisfaction (0 to 1, starts at 1)</td>
+<td><code>unit</code> event</td>
+</tr>
+<tr>
+<td>metric</td>
+<td>a count per tick</td>
+<td>first <code>log</code> that names it</td>
+</tr>
+<tr>
+<td>rule</td>
+<td>what units do (<code>unitRule</code>), what places do
+(<code>mapRule</code>), what agents leave on their way
+(<code>agentRule</code>)</td>
+<td>script</td>
+</tr>
+<tr>
+<td>meta-descriptor</td>
+<td>a named set of changes to networks, agents, maps and rules that can
+be on or off</td>
+<td><code>meta</code> block</td>
+</tr>
+</tbody>
+</table></div>
+<p>Time is the number of ticks that have run. A tick has no unit of its
+own: the scenario decides what it is (a day, a year), and so with
+lengths.</p>
+<h2 id="4-scenario-declarations">4. Scenario: declarations</h2>
+<p>Declarations have no time and cannot follow <code>at</code>. They may
+stand anywhere before <code>---</code>; their order matters only where
+noted.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>glassbox &lt;major&gt;.&lt;minor&gt;</code></td>
+<td>the format the file is written in</td>
+<td>this runner's</td>
+</tr>
+<tr>
+<td><code>places &lt;n&gt;</code></td>
+<td>adds <code>n</code> places named by their index (<code>0</code>,
+<code>1</code>, ...)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>place &lt;name&gt;</code></td>
+<td>adds a named place; two of the same name is an error</td>
+<td></td>
+</tr>
+<tr>
+<td><code>accounts &lt;n&gt;</code></td>
+<td>how many accounts there are (at least 1)</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>steps &lt;n&gt;</code></td>
+<td>how many ticks to run</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>network &lt;id&gt; [speed &lt;n&gt;]</code></td>
+<td>a network; speed 0 or more (0: nothing moves on it)</td>
+<td>speed 1</td>
+</tr>
+<tr>
+<td><code>unitdef &lt;id&gt; [&lt;name&gt; ...]</code></td>
+<td>a unit kind; the rest of the line is its display name</td>
+<td>name = id</td>
+</tr>
+<tr>
+<td><code>mapdef &lt;id&gt; [decay &lt;n&gt;] [diffuse &lt;n&gt;] [min &lt;n&gt;] [max &lt;n&gt;]</code></td>
+<td>a map; two of the same id is an error</td>
+<td>0, 0, 0, no maximum</td>
+</tr>
+<tr>
+<td><code>resource &lt;id&gt; local</code></td>
+<td>a resource held by units</td>
+<td></td>
+</tr>
+<tr>
+<td><code>resource &lt;id&gt; global</code></td>
+<td>a resource held by accounts</td>
+<td></td>
+</tr>
+<tr>
+<td><code>resource &lt;id&gt; agent [&lt;settings&gt;]</code></td>
+<td>a resource carried by agents</td>
+<td>see below</td>
+</tr>
+<tr>
+<td><code>agent &lt;id&gt; [&lt;settings&gt;]</code></td>
+<td>the same as <code>resource &lt;id&gt; agent ...</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>include &lt;file&gt;</code></td>
+<td>reads a scenario file here</td>
+<td></td>
+</tr>
+<tr>
+<td><code>rules &lt;file&gt;</code></td>
+<td>reads a script file</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>Agent settings, in any order:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reach &lt;n&gt;</code></td>
+<td>the longest trip, in ticks</td>
+<td>6</td>
+</tr>
+<tr>
+<td><code>speed &lt;n&gt;</code></td>
+<td>multiplies the speed of every network for this agent</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>via &lt;network&gt; ...</code></td>
+<td>the networks it may use (they must exist by the end of the
+scenario)</td>
+<td>all</td>
+</tr>
+<tr>
+<td><code>store &lt;n&gt;</code></td>
+<td>what a sender could not give it keeps for the next tick, up to
+<code>n</code>; the rest is lost</td>
+<td>0: all is lost</td>
+</tr>
+<tr>
+<td><code>timed</code></td>
+<td>a load arrives after the whole ticks its trip takes</td>
+<td>within the tick</td>
+</tr>
+<tr>
+<td><code>nearest</code></td>
+<td>every unit takes from the best sender in reach</td>
+<td>senders give in their order</td>
+</tr>
+<tr>
+<td><code>private</code></td>
+<td>delivered only to units of the sender's account</td>
+<td>to any unit</td>
+</tr>
+</tbody>
+</table></div>
+<p>The network <code>default</code> always exists, with index 0: it is
+the network of an edge that names none. A resource may be declared once
+in scenarios; a rule that uses an undeclared resource declares it with
+the scope of the statement (<code>local</code>, <code>global</code>,
+<code>agent</code>) and the defaults above; using a resource with
+another scope than it has is an error.</p>
+<h2 id="5-scenario-events">5. Scenario: events</h2>
+<p>Every line that is not a declaration is an event.
+<code>at &lt;time&gt; &lt;event&gt;</code> gives it a time, 0 or more
+and not necessarily whole; without <code>at</code> the time is 0. Events
+are applied in order of time, and at the same time in the order they
+were read. An event of time <em>t</em> is applied before the first tick
+whose number is at least <em>t</em>: <code>at 2.5</code> before tick 3,
+<code>at 3</code> before tick 3 too (ticks are numbered from 0).</p>
+<p>Places, units, maps and resources are looked up when the event
+happens, so an event can name a place or a unit that an earlier event
+made.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>node &lt;place&gt; [factor &lt;op&gt;] [&lt;map&gt; &lt;op&gt;] ...</code></td>
+<td>node-wise event. Makes the place if there is none, then changes its
+output factor and its values on maps. <code>place</code> is a synonym
+after <code>at</code></td>
+</tr>
+<tr>
+<td><code>map &lt;map&gt; &lt;place&gt; &lt;op&gt;</code></td>
+<td>the same, for one map</td>
+</tr>
+<tr>
+<td><code>factor &lt;place&gt; &lt;op&gt;</code></td>
+<td>the same, for the factor</td>
+</tr>
+<tr>
+<td><code>edge &lt;a&gt; &lt;b&gt; [network &lt;id&gt;] [length &lt;n&gt;] [oneway|twoway]</code></td>
+<td>interaction event. Adds the edge, or changes the one of that network
+between the two places (in either direction). Network
+<code>default</code>. A new edge has length 1 and goes both ways unless
+<code>oneway</code> (then from <code>a</code> to <code>b</code> only).
+An edge that is there keeps its length and its direction unless the
+event gives them: <code>oneway</code> turns it from <code>a</code> to
+<code>b</code> as written here, <code>twoway</code> opens it. The places
+must exist and differ; a network not seen before is declared with speed
+1</td>
+</tr>
+<tr>
+<td><code>cut &lt;a&gt; &lt;b&gt; [network &lt;id&gt;]</code></td>
+<td>deletion event. Removes the edges between the two places, or that
+network's only; an error if there is none</td>
+</tr>
+<tr>
+<td><code>remove node &lt;place&gt;</code></td>
+<td>removes the place and its edges, kills its units, zeroes its maps.
+Its index is never used again; a later <code>node</code> of the same
+name makes a new place. Also <code>remove place</code></td>
+</tr>
+<tr>
+<td><code>unit &lt;kind&gt; &lt;place&gt; [&lt;account&gt;] [as &lt;name&gt;]</code></td>
+<td>makes a unit. Account 0 if not said. The name must not be that of a
+living unit, nor a number</td>
+</tr>
+<tr>
+<td><code>remove unit &lt;unit&gt;</code></td>
+<td>kills the unit</td>
+</tr>
+<tr>
+<td><code>account &lt;name&gt;</code></td>
+<td>makes an account with that name, at the next free number. The name
+must be new and not a number</td>
+</tr>
+<tr>
+<td><code>account &lt;account&gt; &lt;resource&gt; &lt;op&gt;</code></td>
+<td>changes what an account holds of a global resource</td>
+</tr>
+<tr>
+<td><code>stock &lt;unit&gt; &lt;resource&gt; &lt;op&gt;</code></td>
+<td>changes what a unit holds of a local or agent resource</td>
+</tr>
+<tr>
+<td><code>offer &lt;unit&gt; [cost &lt;op&gt;] [appeal &lt;op&gt;] [reach &lt;op&gt;]</code></td>
+<td>changes the unit's standing as a sender of <code>nearest</code>
+agents (see <a href="#9-agents">Agents</a>); at least one of the three.
+Each is kept at 0 or more. Cost starts at 0, appeal at 1, reach at no
+limit; a change (<code>+=</code>, <code>*=</code>) to a reach that was
+never set starts from 0</td>
+</tr>
+<tr>
+<td><code>meta &lt;name&gt;</code></td>
+<td>switches a meta-descriptor on</td>
+</tr>
+<tr>
+<td><code>unmeta &lt;name&gt;</code></td>
+<td>switches it off</td>
+</tr>
+</tbody>
+</table></div>
+<p>A <code>&lt;unit&gt;</code> is the name given with <code>as</code>,
+or the unit's number in the order units were made (from 0, counting the
+dead). Only living units are found. An <code>&lt;account&gt;</code> is
+its name, or its number: those of <code>accounts &lt;n&gt;</code> are
+<code>0</code> to <code>n − 1</code> and have no name; those made by
+events follow, in the order of the events.</p>
+<h2 id="6-script-rules">6. Script: rules</h2>
+<p>A script is a sequence of blocks. A block runs from a header
+<code>&lt;kind&gt; &lt;name&gt;</code> to a line <code>end</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Runs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>unitRule</code> (also <code>rule</code>)</td>
+<td>on every unit of the kinds it applies to</td>
+</tr>
+<tr>
+<td><code>mapRule</code></td>
+<td>on every living place, for account 0</td>
+</tr>
+<tr>
+<td><code>agentRule</code></td>
+<td>on the places a load passes</td>
+</tr>
+<tr>
+<td><code>zoneRule</code></td>
+<td>never: read and ignored with a warning (a graph has no zones)</td>
+</tr>
+<tr>
+<td><code>meta</code></td>
+<td>see the next section</td>
+</tr>
+</tbody>
+</table></div>
+<p>Several rules may have the same name.</p>
+<h3 id="statements-of-unitrule-and-maprule">Statements of
+<code>unitRule</code> and <code>mapRule</code></h3>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>appliesTo &lt;kind&gt; ...</code></td>
+<td>unit rules only: the kinds it applies to. Default: the kind named as
+the rule. Each must be a <code>unitdef</code></td>
+</tr>
+<tr>
+<td><code>rate &lt;n&gt; [together]</code></td>
+<td>runs every <code>n</code> ticks (rounded, at least 1). Default 1.
+Each unit (each place) has its own turn, unless <code>together</code>:
+see <a href="#8-the-tick">The tick</a></td>
+</tr>
+<tr>
+<td><code>local &lt;R&gt; in &lt;n&gt;</code></td>
+<td>input: taken from the unit</td>
+</tr>
+<tr>
+<td><code>global &lt;R&gt; in &lt;n&gt;</code></td>
+<td>input: taken from the unit's account</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; in &lt;n&gt;</code></td>
+<td>input: taken from the unit, which agents refill</td>
+</tr>
+<tr>
+<td><code>local &lt;R&gt; out &lt;n&gt;</code>,
+<code>global &lt;R&gt; out &lt;n&gt;</code></td>
+<td>output: given to the unit, to its account</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; out &lt;n&gt;</code></td>
+<td>output: sent by agents in this tick</td>
+</tr>
+<tr>
+<td><code>&lt;R&gt; in &lt;n&gt;</code>,
+<code>&lt;R&gt; out &lt;n&gt;</code></td>
+<td>no scope: <code>local</code></td>
+</tr>
+<tr>
+<td><code>global &lt;R&gt; &lt;cmp&gt; &lt;n&gt;</code></td>
+<td>test on the account. Only global resources can be tested</td>
+</tr>
+<tr>
+<td><code>map &lt;M&gt; &lt;cmp&gt; &lt;n&gt;</code></td>
+<td>test on the place's value</td>
+</tr>
+<tr>
+<td><code>map &lt;M&gt; in &lt;n&gt; [radius &lt;r&gt;]</code></td>
+<td>taken from the map, down to its minimum</td>
+</tr>
+<tr>
+<td><code>map &lt;M&gt; out &lt;n&gt; [radius &lt;r&gt;]</code></td>
+<td>added to the map</td>
+</tr>
+<tr>
+<td><code>test &lt;test&gt;</code></td>
+<td>the same test; <code>test</code> takes no <code>in</code> or
+<code>out</code></td>
+</tr>
+<tr>
+<td><code>log [-&lt;option&gt; ...] &lt;metric&gt; [&lt;n&gt;]</code></td>
+<td>adds <code>n</code> (default 1) to the metric</td>
+</tr>
+<tr>
+<td><code>options</code>, <code>successEvent</code>,
+<code>onFail</code></td>
+<td>read and not simulated (a warning)</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>&lt;cmp&gt;</code> is <code>atLeast</code> (≥),
+<code>atMost</code> (≤), <code>greater</code> (&gt;), <code>less</code>
+(&lt;) or <code>is</code> (equal within 1e-9). A map rule has no unit:
+it takes <code>map</code>, <code>test</code> and <code>log</code>
+statements only.</p>
+<p>With a radius, a place <em>d</em> steps away gets (or loses)
+<code>n / (1 + d)</code>; steps are counted over edges of any network,
+in both directions.</p>
+<p>Options (<code>-timestamp=Time</code>, <code>-map=...</code>,
+<code>-sendTo</code>, <code>-via</code>, <code>-using</code>,
+<code>-count</code>, <code>-id</code>, as <code>-key=value</code> or
+<code>-key value</code>) are those of SimCity's scripts. They are
+skipped, except <code>-map</code> in <code>area</code>.</p>
+<h3 id="statements-of-agentrule">Statements of
+<code>agentRule</code></h3>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>condition resource=&lt;R&gt;</code></td>
+<td>required: the agent resource it follows</td>
+</tr>
+<tr>
+<td><code>repeatAfter &lt;n&gt;</code></td>
+<td>it emits on every <code>n</code>th place of the route, counting the
+start as the first. Default 1</td>
+</tr>
+<tr>
+<td><code>area &lt;M&gt; &lt;amount&gt; [&lt;radius&gt;]</code></td>
+<td>adds <code>amount</code> times the load to the map</td>
+</tr>
+<tr>
+<td><code>area -map=&lt;M&gt; &lt;sub&gt; &lt;amount&gt; [&lt;radius&gt;]</code></td>
+<td>the same on the map <code>&lt;M&gt;.&lt;sub&gt;</code> (Extended
+GlassBox)</td>
+</tr>
+<tr>
+<td>anything else</td>
+<td>read and not simulated (a warning)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="7-script-meta-descriptors">7. Script: meta-descriptors</h2>
+<pre class="text"><code>meta &lt;name&gt;
+    at &lt;time&gt;
+    when global &lt;R&gt; &lt;cmp&gt; &lt;n&gt; [account &lt;account&gt;]
+    when metric &lt;M&gt; &lt;cmp&gt; &lt;n&gt;
+    requires &lt;meta&gt; ...
+    &lt;change&gt;
+    ...
+end</code></pre>
+<p>The structures as declared are the <em>base</em>. The structures in
+force are the base with the changes of the active meta-descriptors
+applied, in the order they became active; they are worked out again from
+the base whenever one is switched, so switching one off gives back
+exactly what was there.</p>
+<p><strong>Becoming active.</strong> A meta-descriptor with
+<code>at</code>, <code>when</code> or <code>requires</code> is
+automatic: it becomes active by itself, once, at the first tick where
+its time has come, every <code>requires</code> is active and every
+<code>when</code> holds. <code>when global</code> reads account 0 unless
+told (an account that an event makes later can be named: the condition
+does not hold until it is there); <code>when metric</code> reads the
+metric's count of the tick before. One with none of the three is
+switched by <code>meta</code> and <code>unmeta</code> events only. An
+event that switches a meta-descriptor by hand, on or off, stops it
+switching by itself for the rest of the run. Automatic switching never
+switches off.</p>
+<p><strong>Changes.</strong></p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Changes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>network &lt;id&gt; speed &lt;op&gt;</code></td>
+<td>the speed of a network (kept at 0 or more)</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; reach &lt;op&gt;</code></td>
+<td>the reach of an agent (0 or more)</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; speed &lt;op&gt;</code></td>
+<td>its speed (0 or more)</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; store &lt;op&gt;</code></td>
+<td>what its senders keep for the next tick (0 or more)</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; via &lt;network&gt; ...</code></td>
+<td>the networks it may use; none: all</td>
+</tr>
+<tr>
+<td><code>agent &lt;R&gt; private on|off</code>,
+<code>timed on|off</code>, <code>nearest on|off</code></td>
+<td>how it delivers</td>
+</tr>
+<tr>
+<td><code>map &lt;M&gt; decay|diffuse|min|max &lt;op&gt;</code></td>
+<td>a setting of a map</td>
+</tr>
+<tr>
+<td><code>rule &lt;name&gt; rate &lt;op&gt;</code></td>
+<td>how often the rule runs (rounded, at least 1)</td>
+</tr>
+<tr>
+<td><code>rule &lt;name&gt; inputs &lt;op&gt;</code></td>
+<td>everything it takes: resources and maps</td>
+</tr>
+<tr>
+<td><code>rule &lt;name&gt; outputs &lt;op&gt;</code></td>
+<td>everything it gives</td>
+</tr>
+<tr>
+<td><code>rule &lt;name&gt; in &lt;R or M&gt; &lt;op&gt;</code></td>
+<td>what it takes of one resource or map</td>
+</tr>
+<tr>
+<td><code>rule &lt;name&gt; out &lt;R or M&gt; &lt;op&gt;</code></td>
+<td>what it gives of one</td>
+</tr>
+<tr>
+<td><code>rule &lt;name&gt; on</code>,
+<code>rule &lt;name&gt; off</code></td>
+<td>whether it runs</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>rule &lt;name&gt;</code> means every unit rule and map rule of
+that name; there must be one, and for <code>in</code>/<code>out</code>
+one of them must have that flow. Networks, agents, maps, metrics and
+other meta-descriptors named in a block must exist. Two
+<code>meta</code> of the same name is an error, and one cannot require
+itself.</p>
+<h2 id="8-the-tick">8. The tick</h2>
+<p>Before each tick, the events whose time has come are applied, then
+the automatic meta-descriptors that are ready are switched on (one may
+make another ready). Then:</p>
+<ol type="1">
+<li><strong>Metrics and the counts of deliveries are set to
+0.</strong></li>
+<li><strong>Unit rules</strong>, unit by unit in the order units were
+made, each unit's rules in the order of the script. A rule of rate
+<em>n</em> runs for unit number <em>i</em> when
+<code>(tick + i) mod n = 0</code>, so units do not all fire on the same
+tick; a rule written <code>rate n together</code> runs for all its units
+when <code>tick mod n = 0</code>.</li>
+<li><strong>Agents</strong> (next section).</li>
+<li><strong>Map rules</strong>, rule by rule, on every living place.
+Rule number <em>k</em> of rate <em>n</em> runs on place number
+<em>p</em> when <code>(tick + p + k) mod n = 0</code>, or with
+<code>together</code> on every place when
+<code>tick mod n = 0</code>.</li>
+<li><strong>Diffusion, then decay</strong>, map by map. A place with
+neighbours loses <code>value × diffuse</code>, shared evenly among them
+(all of them work from the values before the step). Then every value is
+multiplied by <code>1 − decay</code> and kept between <code>min</code>
+and <code>max</code>.</li>
+<li>The tick number goes up by one.</li>
+</ol>
+<p><strong>Running a rule</strong> at a place, for an account and
+perhaps a unit:</p>
+<ol type="1">
+<li>If a test fails, the rule does nothing and its share is 0.</li>
+<li>The share <em>f</em> is the least, over the inputs, of
+<code>held / needed</code>, at most 1. With <em>f</em> = 0 it does
+nothing.</li>
+<li>Every input is taken, times <em>f</em>.</li>
+<li>Every output is given, times <em>f</em> times the place's output
+factor. An agent output goes to the unit's outbox, to be sent in step 3
+of this same tick.</li>
+<li>Maps are taken from (times <em>f</em>, never below the map's
+minimum) and added to (times <em>f</em> times the factor).</li>
+<li>Metrics are added, times <em>f</em> times the factor.</li>
+</ol>
+<p>A unit's satisfaction after a tick in which some of its rules ran is
+<code>0.8 × before + 0.2 × mean share of those rules</code>.</p>
+<p>Nothing is random; nothing iterates in hash order.</p>
+<h2 id="9-agents">9. Agents</h2>
+<p>For each agent resource, in the order resources were declared:</p>
+<ol type="1">
+<li><strong>Arrivals.</strong> Loads on their way whose tick has come
+are put in their unit's stock (or counted as undelivered if the unit
+died).</li>
+<li><strong>Demand.</strong> A living unit asks for
+<code>2 × what its active rules take of the resource per run − what it holds − what is on its way to it</code>,
+if that is more than 0.</li>
+<li><strong>Search.</strong> Each sender (a unit with something in its
+outbox), in the order units were made, looks for the units that ask, the
+quickest trip first. Crossing an edge takes
+<code>length / (network speed × agent speed)</code> ticks; edges of
+networks outside <code>via</code>, one-way edges against their
+direction, and networks of speed 0 cannot be used. A trip longer than
+the reach is not made. A unit does not send to itself, nor, for a
+<code>private</code> resource, to another account. Of two places as far,
+the one found first comes first.</li>
+<li><strong>Delivery</strong>, in one of two ways.
+<ul>
+<li><em>Default (GlassBox's way).</em> The sender gives to each unit it
+finds what that unit still asks for, until it has nothing left. When
+there is more than enough, the first sender serves everyone in its
+reach.</li>
+<li><em><code>nearest</code>.</em> Every sender in reach of a unit is an
+offer to it. When all senders have looked, the offers are taken up in
+order of <code>(cost + time of the trip) / appeal</code>, least first,
+and between equal ones the sender made first. <code>cost</code> and
+<code>appeal</code> are the sender's standing (<code>offer</code>
+events: 0 and 1 if never set). A sender of appeal 0 sends nothing. The
+trip is bounded by the agent's reach and by the sender's own reach,
+whichever is less.</li>
+</ul></li>
+<li><strong>On the way.</strong> A load of a <code>timed</code> agent
+whose trip takes <em>t</em> ticks is in the unit's stock
+<code>floor(t)</code> ticks later (a trip under one tick: at once). It
+is not lost if its road is cut after it left. The time is that of the
+speeds in force when it left.</li>
+<li><strong>Traces.</strong> For each load, every agent rule of the
+resource adds its <code>area</code> amounts, times the load, on the
+places of the route.</li>
+<li><strong>What is left.</strong> What a sender could not give it keeps
+for the next tick, up to the agent's <code>store</code>; the rest is
+counted as undelivered and is gone. What is kept is offered again with
+what the unit makes next, and the limit holds on the sum. Without
+<code>store</code> nothing is kept.</li>
+</ol>
+<p>With every edge of length 1, every speed 1, and no <code>timed</code>
+or <code>nearest</code> agent, no <code>store</code> and no rule
+<code>together</code>, a tick gives the same state as
+<code>glassbox::step</code>, bit for bit.</p>
+<h2 id="10-output">10. Output</h2>
+<pre><code>glassbox-run [--steps n] [--every n] [--final] [--summary] [--out file] [--csv dir] [--check] &lt;scenario&gt;</code></pre>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--steps &lt;n&gt;</code></td>
+<td>run <code>n</code> ticks instead of the scenario's
+<code>steps</code></td>
+</tr>
+<tr>
+<td><code>--every &lt;n&gt;</code></td>
+<td>write every <code>n</code>th tick only (the last always)</td>
+</tr>
+<tr>
+<td><code>--final</code></td>
+<td>write the last tick only</td>
+</tr>
+<tr>
+<td><code>--summary</code></td>
+<td>a short text summary instead of JSON lines</td>
+</tr>
+<tr>
+<td><code>--out &lt;file&gt;</code></td>
+<td>write to a file instead of the standard output</td>
+</tr>
+<tr>
+<td><code>--csv &lt;dir&gt;</code></td>
+<td>write CSV tables; no JSON lines unless <code>--out</code> is given
+too</td>
+</tr>
+<tr>
+<td><code>--check</code></td>
+<td>read the scenario, try its events, run nothing</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="json-lines">JSON lines</h3>
+<p>One JSON object per line. Numbers are written in the shortest form
+that reads back as the same double; an infinite value is the string
+<code>"inf"</code> or <code>"-inf"</code>.</p>
+<p><code>{"type":"header", ...}</code> comes first, and again whenever a
+place has been added:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>runner</code></td>
+<td><code>glassbox-run &lt;version&gt;</code></td>
+</tr>
+<tr>
+<td><code>format</code></td>
+<td>the format the runner reads, <code>0.2</code></td>
+</tr>
+<tr>
+<td><code>accounts</code></td>
+<td>the name of each account, its number for those that have none</td>
+</tr>
+<tr>
+<td><code>places</code>, <code>networks</code>, <code>maps</code>,
+<code>resources</code>, <code>metrics</code>, <code>unitdefs</code>,
+<code>metas</code></td>
+<td>the names, in index order: every index in a tick record points into
+these</td>
+</tr>
+<tr>
+<td><code>warnings</code></td>
+<td>what the scripts said they do not simulate</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>{"type":"tick", ...}</code> is the state after a tick:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tick</code></td>
+<td>how many ticks have run</td>
+</tr>
+<tr>
+<td><code>events</code></td>
+<td>the lines of the events applied since the record before, and
+<code>meta &lt;name&gt;</code> for a meta-descriptor that switched on by
+itself</td>
+</tr>
+<tr>
+<td><code>metas</code></td>
+<td>the names of the active meta-descriptors, in the order they became
+active</td>
+</tr>
+<tr>
+<td><code>speeds</code></td>
+<td>the speed of each network in force</td>
+</tr>
+<tr>
+<td><code>edges</code></td>
+<td><code>[from, to, network, length, oneway]</code> each</td>
+</tr>
+<tr>
+<td><code>alive</code></td>
+<td>for each place, whether it has not been removed</td>
+</tr>
+<tr>
+<td><code>maps</code></td>
+<td><code>maps[map][place]</code></td>
+</tr>
+<tr>
+<td><code>accounts</code></td>
+<td><code>accounts[account][resource]</code>; 0 for resources that are
+not global</td>
+</tr>
+<tr>
+<td><code>units</code></td>
+<td>each
+<code>{def, place, account, alive, stock[resource], satisfaction}</code></td>
+</tr>
+<tr>
+<td><code>metrics</code></td>
+<td>this tick's count of each metric</td>
+</tr>
+<tr>
+<td><code>delivered</code>, <code>undelivered</code>,
+<code>in_transit</code>, <code>stored</code></td>
+<td>by resource: delivered this tick, lost this tick, on its way now,
+kept by senders for the next tick</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="csv-tables">CSV tables</h3>
+<p>Fields are quoted when they hold a comma, a quote or a line break. A
+value that is not finite is an empty field.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Rows</th>
+<th>Columns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ticks.csv</code></td>
+<td>one per tick</td>
+<td><code>tick, places, edges, units, metas</code>, then
+<code>metric_&lt;M&gt;</code>, then
+<code>delivered_&lt;R&gt;, undelivered_&lt;R&gt;, in_transit_&lt;R&gt;, stored_&lt;R&gt;</code>
+per agent resource, <code>speed_&lt;N&gt;</code> per network,
+<code>sum_&lt;M&gt;</code> per map</td>
+</tr>
+<tr>
+<td><code>events.csv</code></td>
+<td>one per event applied</td>
+<td><code>tick, event</code></td>
+</tr>
+<tr>
+<td><code>flows.csv</code></td>
+<td>one per unit that sent to another, per tick</td>
+<td><code>tick, resource, from_unit, from, from_place, to_unit, to, to_place, amount, time, length, hops</code></td>
+</tr>
+<tr>
+<td><code>od.csv</code></td>
+<td>one per pair of units, at the end</td>
+<td><code>resource, from_unit, from, from_place, to_unit, to, to_place, amount, ticks, first_tick, last_tick, mean_time, mean_length, mean_hops</code>
+(means weighted by amount)</td>
+</tr>
+<tr>
+<td><code>places.csv</code></td>
+<td>every <code>--every</code> ticks and at the end: one per place with
+a unit or a non-zero map</td>
+<td><code>tick, place, units</code>, then one column per map</td>
+</tr>
+<tr>
+<td><code>units.csv</code></td>
+<td>same</td>
+<td><code>tick, unit, name, def, place, account, satisfaction, offer_cost, offer_appeal, offer_reach</code>,
+then one column per local and agent resource</td>
+</tr>
+<tr>
+<td><code>accounts.csv</code></td>
+<td>same</td>
+<td><code>tick, account, name</code>, then one column per global
+resource</td>
+</tr>
+</tbody>
+</table></div>
+<p>In <code>flows.csv</code> and <code>od.csv</code>,
+<code>from_unit</code> and <code>to_unit</code> are unit numbers,
+<code>from</code> and <code>to</code> their names (empty if none). A
+load is counted when it leaves, also for timed agents; <code>time</code>
+is in ticks, <code>length</code> in the scenario's unit of length,
+<code>hops</code> the edges crossed.</p>
+<h2 id="11-decisions-and-limits">11. Decisions and limits</h2>
+<h3 id="changed-in-02">Changed in 0.2</h3>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Was</th>
+<th>Is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a file did not say its format</td>
+<td><code>glassbox 0.2</code></td>
+</tr>
+<tr>
+<td>replacing an edge made it two-way again</td>
+<td>an edge keeps its direction unless told; <code>twoway</code></td>
+</tr>
+<tr>
+<td><code>//</code> was a comment in a script only</td>
+<td><code>//</code> is a comment everywhere</td>
+</tr>
+<tr>
+<td>a unit named <code>7</code> hid unit number 7</td>
+<td>a number is never a name</td>
+</tr>
+<tr>
+<td>a reach that is not whole was rounded for GlassBox's own tick</td>
+<td>it counts its whole part there (2.7: 2 steps), as it does on edges
+of length 1 here</td>
+</tr>
+<tr>
+<td>unknown words were an error on some lines and dropped silently on
+others</td>
+<td>they are ignored with a warning on every line before
+<code>---</code></td>
+</tr>
+<tr>
+<td>what a sender could not give was lost</td>
+<td><code>store &lt;n&gt;</code> keeps up to <code>n</code> of it</td>
+</tr>
+<tr>
+<td>accounts had numbers only and were all made at the start</td>
+<td><code>account &lt;name&gt;</code> makes one, at any time</td>
+</tr>
+<tr>
+<td>a rule's units always had each its own turn</td>
+<td><code>rate &lt;n&gt; together</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>A scenario of 0.1 reads the same in 0.2 and gives the same output,
+except one that relied on an edge losing its direction, on a unit named
+with a number, or on <code>//</code> inside a word.</p>
+<h3 id="kept-as-it-is">Kept as it is</h3>
+<ul>
+<li><strong><code>place &lt;name&gt; ...</code> at time 0 is a
+declaration.</strong> What follows the name is ignored, now with a
+warning: <code>place town Soil 4</code> does not set Soil. Use
+<code>node town Soil 4</code>.</li>
+<li><strong><code>rules</code> and <code>include</code> paths</strong>
+are relative to the first scenario's directory, not to the file that
+names them.</li>
+<li><strong>Standing is per unit, not per resource.</strong> A unit that
+sends two <code>nearest</code> resources has one cost, one appeal and
+one reach for both.</li>
+<li><strong><code>when</code> tests a global resource or a
+metric</strong>, not a map or a unit.</li>
+</ul>
+<h3 id="where-the-rule-language-of-the-crate-differs">Where the rule
+language of the crate differs</h3>
+<p>The script is compiled by the <code>glassbox</code> crate, which
+other programs use too (its own <code>step</code>, the JavaScript port).
+Three things of this format stop at its door:</p>
+<ul>
+<li>an unknown statement in a rule block is an error there, not a
+warning;</li>
+<li><code>together</code> is read by this runner only:
+<code>glassbox::step</code> gives every unit its own turn;</li>
+<li><code>store</code>, names of accounts and the version line are the
+runner's, and mean nothing to a program that reads the script
+alone.</li>
+</ul>
+<h2 id="12-grammar">12. Grammar</h2>
+<pre class="ebnf"><code>scenario    = { line } [ &quot;---&quot; script ] ;
+line        = ( declaration | [ &quot;at&quot; number ] event ) { word } ;   (* words left over: a warning *)
+
+declaration = &quot;glassbox&quot; version
+            | &quot;places&quot; count | &quot;place&quot; name | &quot;accounts&quot; count | &quot;steps&quot; count
+            | &quot;network&quot; id [ &quot;speed&quot; number ]
+            | &quot;unitdef&quot; id { word }
+            | &quot;mapdef&quot; id { ( &quot;decay&quot; | &quot;diffuse&quot; | &quot;min&quot; | &quot;max&quot; ) number }
+            | &quot;resource&quot; id ( &quot;local&quot; | &quot;global&quot; | &quot;agent&quot; { setting } )
+            | &quot;agent&quot; id { setting }
+            | ( &quot;include&quot; | &quot;rules&quot; ) path ;
+setting     = &quot;reach&quot; number | &quot;speed&quot; number | &quot;store&quot; number | &quot;via&quot; id { id }
+            | &quot;timed&quot; | &quot;nearest&quot; | &quot;private&quot; ;
+
+event       = ( &quot;node&quot; | &quot;place&quot; ) name { &quot;factor&quot; op | id op }
+            | &quot;map&quot; id name op
+            | &quot;factor&quot; name op
+            | &quot;edge&quot; name name { &quot;network&quot; id | &quot;length&quot; number | &quot;oneway&quot; | &quot;twoway&quot; }
+            | &quot;cut&quot; name name [ &quot;network&quot; id ]
+            | &quot;remove&quot; ( &quot;node&quot; | &quot;place&quot; ) name
+            | &quot;remove&quot; &quot;unit&quot; unit
+            | &quot;unit&quot; id name [ account ] [ &quot;as&quot; name ]
+            | &quot;account&quot; name
+            | &quot;account&quot; account id op
+            | &quot;stock&quot; unit id op
+            | &quot;offer&quot; unit { ( &quot;cost&quot; | &quot;appeal&quot; | &quot;reach&quot; ) op }
+            | ( &quot;meta&quot; | &quot;unmeta&quot; ) id ;
+
+script      = { block } ;
+block       = ( &quot;unitRule&quot; | &quot;rule&quot; ) id { unitstmt } &quot;end&quot;
+            | &quot;mapRule&quot; id { mapstmt } &quot;end&quot;
+            | &quot;agentRule&quot; id { agentstmt } &quot;end&quot;
+            | &quot;zoneRule&quot; id { anything } &quot;end&quot;
+            | &quot;meta&quot; id { metastmt } &quot;end&quot; ;
+
+unitstmt    = &quot;appliesTo&quot; id { id } | flow | mapstmt ;
+flow        = [ &quot;local&quot; | &quot;global&quot; | &quot;agent&quot; ] id ( &quot;in&quot; | &quot;out&quot; ) number ;
+mapstmt     = &quot;rate&quot; number [ &quot;together&quot; ]
+            | [ &quot;test&quot; ] &quot;map&quot; id cmp number
+            | [ &quot;test&quot; ] &quot;global&quot; id cmp number            (* unit rules only *)
+            | &quot;map&quot; id ( &quot;in&quot; | &quot;out&quot; ) number [ &quot;radius&quot; number ]
+            | &quot;log&quot; { option } id [ number ]
+            | ( &quot;options&quot; | &quot;successEvent&quot; | &quot;onFail&quot; ) { word } ;
+agentstmt   = &quot;condition&quot; &quot;resource=&quot; id
+            | &quot;repeatAfter&quot; number
+            | &quot;area&quot; [ &quot;-map=&quot; id ] id number [ number ] ;
+
+metastmt    = &quot;at&quot; number
+            | &quot;when&quot; &quot;global&quot; id cmp number [ &quot;account&quot; account ]
+            | &quot;when&quot; &quot;metric&quot; id cmp number
+            | &quot;requires&quot; id { id }
+            | &quot;network&quot; id &quot;speed&quot; op
+            | &quot;agent&quot; id ( ( &quot;reach&quot; | &quot;speed&quot; | &quot;store&quot; ) op | &quot;via&quot; { id }
+                         | ( &quot;private&quot; | &quot;timed&quot; | &quot;nearest&quot; ) ( &quot;on&quot; | &quot;off&quot; ) )
+            | &quot;map&quot; id ( &quot;decay&quot; | &quot;diffuse&quot; | &quot;min&quot; | &quot;max&quot; ) op
+            | &quot;rule&quot; id ( ( &quot;rate&quot; | &quot;inputs&quot; | &quot;outputs&quot; ) op
+                        | ( &quot;in&quot; | &quot;out&quot; ) id op | &quot;on&quot; | &quot;off&quot; ) ;
+
+cmp         = &quot;atLeast&quot; | &quot;atMost&quot; | &quot;greater&quot; | &quot;less&quot; | &quot;is&quot; ;
+op          = [ &quot;=&quot; | &quot;+=&quot; | &quot;-=&quot; | &quot;*=&quot; | &quot;/=&quot; ] number ;     (* one word, no space *)
+unit        = name | count ;
+account     = name | count ;
+version     = count &quot;.&quot; count ;                               (* one word *)</code></pre>
+</main>
+</div>
+<footer>GPL-3.0-or-later. Built from the repository's README.md and docs/FORMAT.md.</footer>
+</body>
+</html>
