@@ -100,7 +100,7 @@ impl Tables {
             .to_vec();
         h.extend(r.metrics.iter().map(|m| field(&format!("metric_{m}"))));
         for d in r.resources.iter().filter(|d| d.scope == Scope::Agent) {
-            for what in ["delivered", "undelivered", "in_transit"] {
+            for what in ["delivered", "undelivered", "in_transit", "stored"] {
                 h.push(field(&format!("{what}_{}", d.id)));
             }
         }
@@ -170,7 +170,7 @@ impl Tables {
         );
         row(&mut t.units, &h)?;
 
-        let mut h = vec!["tick".to_string(), "account".into()];
+        let mut h = vec!["tick".to_string(), "account".into(), "name".into()];
         h.extend(
             r.resources
                 .iter()
@@ -227,11 +227,13 @@ impl Tables {
         ];
         c.extend(s.metrics.iter().map(|m| num(*m)));
         let transit = sim.in_transit();
+        let stored = sim.stored();
         for (i, d) in r.resources.iter().enumerate() {
             if d.scope == Scope::Agent {
                 c.push(num(s.delivered.get(i).copied().unwrap_or(0.0)));
                 c.push(num(s.undelivered.get(i).copied().unwrap_or(0.0)));
                 c.push(num(transit[i]));
+                c.push(num(stored[i]));
             }
         }
         c.extend(sim.params.networks.iter().map(|n| num(n.speed)));
@@ -292,7 +294,8 @@ impl Tables {
             row(&mut self.units, &c)?;
         }
         for (a, acc) in s.accounts.iter().enumerate() {
-            let mut c = vec![tick.clone(), a.to_string()];
+            let name = sim.account_names.get(a).map_or("", String::as_str);
+            let mut c = vec![tick.clone(), a.to_string(), field(name)];
             for (k, d) in r.resources.iter().enumerate() {
                 if d.scope == Scope::Global {
                     c.push(num(acc.get(k).copied().unwrap_or(0.0)));

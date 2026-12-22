@@ -77,6 +77,9 @@ pub struct Agent {
     pub speed: f64,
     /// The networks it can use; empty for all of them.
     pub via: Vec<usize>,
+    /// What a sender could not give stays with it for the next tick, up to this much; the
+    /// rest is lost. 0: nothing is kept, as in GlassBox.
+    pub store: f64,
     /// The load arrives after the whole ticks the trip takes, instead of within the tick.
     pub timed: bool,
     /// Every unit takes from the nearest sender in reach, instead of the senders giving in
@@ -93,6 +96,10 @@ pub struct Params {
     pub agents: Vec<Agent>,
     pub unit_rule_off: Vec<bool>,
     pub map_rule_off: Vec<bool>,
+    /// Rules written `rate <n> together`: they run for every unit (every place) on the same
+    /// ticks, instead of each unit having its own turn.
+    pub unit_rule_together: Vec<bool>,
+    pub map_rule_together: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +135,7 @@ pub enum Change {
     NetworkSpeed(usize, Op),
     AgentReach(usize, Op),
     AgentSpeed(usize, Op),
+    AgentStore(usize, Op),
     AgentVia(usize, Vec<usize>),
     AgentPrivate(usize, bool),
     AgentTimed(usize, bool),
@@ -138,6 +146,7 @@ pub enum Change {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cond {
+    /// On an account that an event of the run makes, it does not hold until it is there.
     Global {
         resource: usize,
         cmp: Cmp,
@@ -156,7 +165,10 @@ impl Cond {
                 cmp,
                 value,
                 account,
-            } => cmp.test(s.accounts[account][resource], value),
+            } => s
+                .accounts
+                .get(account)
+                .map_or(false, |a| cmp.test(a[resource], value)),
             Cond::Metric { metric, cmp, value } => {
                 cmp.test(s.metrics.get(metric).copied().unwrap_or(0.0), value)
             }
@@ -195,6 +207,12 @@ impl Params {
             Change::AgentReach(r, op) => {
                 let a = &mut self.agents[*r];
                 a.reach = op.apply(a.reach).max(0.0);
+                // GlassBox's own reach counts whole steps: the whole part of this one.
+                self.rules.resources[*r].reach = a.reach.floor() as u32;
+            }
+            Change::AgentStore(r, op) => {
+                let a = &mut self.agents[*r];
+                a.store = op.apply(a.store).max(0.0);
             }
             Change::AgentSpeed(r, op) => {
                 let a = &mut self.agents[*r];
@@ -323,10 +341,12 @@ fn switch(file: &str, l: &Line, i: usize) -> Result<bool, Error> {
     }
 }
 
-/// Compiles the `meta` blocks of a script against the base structures.
+/// Compiles the `meta` blocks of a script against the base structures. `accounts` are the
+/// names of the accounts of the run, those that events make included, in the order of their
+/// numbers.
 pub fn compile(
     base: &Params,
-    accounts: usize,
+    accounts: &[String],
     file: &str,
     blocks: &[Block],
 ) -> Result<Vec<Meta>, Error> {
@@ -390,6 +410,7 @@ pub fn compile(
                     m.changes.push(match word(file, l, 2)? {
                         "reach" => Change::AgentReach(r, op(file, l, 3)?),
                         "speed" => Change::AgentSpeed(r, op(file, l, 3)?),
+                        "store" => Change::AgentStore(r, op(file, l, 3)?),
                         "private" => Change::AgentPrivate(r, switch(file, l, 3)?),
                         "timed" => Change::AgentTimed(r, switch(file, l, 3)?),
                         "nearest" => Change::AgentNearest(r, switch(file, l, 3)?),
@@ -405,7 +426,7 @@ pub fn compile(
                         }
                         w => {
                             return Err(e(format!(
-                            "agent {id}: expected reach, speed, via, private, timed or nearest, found {w:?}"
+                            "agent {id}: expected reach, speed, store, via, private, timed or nearest, found {w:?}"
                         )))
                         }
                     });
@@ -483,7 +504,7 @@ pub fn compile(
     Ok(out)
 }
 
-fn condition(base: &Params, accounts: usize, file: &str, l: &Line) -> Result<Cond, Error> {
+fn condition(base: &Params, accounts: &[String], file: &str, l: &Line) -> Result<Cond, Error> {
     let e = |msg: String| Error::new(file, l.no, msg);
     let kind = word(file, l, 1)?;
     let id = word(file, l, 2)?;
@@ -503,11 +524,11 @@ fn condition(base: &Params, accounts: usize, file: &str, l: &Line) -> Result<Con
                 .ok_or_else(|| e(format!("there is no global resource {id:?}")))?;
             let account = match l.words.get(5).map(String::as_str) {
                 None => 0,
-                Some("account") => word(file, l, 6)?
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|&a| a < accounts)
-                    .ok_or_else(|| e("there is no such account".into()))?,
+                Some("account") => {
+                    let w = word(file, l, 6)?;
+                    crate::sim::account(accounts, w)
+                        .ok_or_else(|| e(format!("there is no account {w:?}")))?
+                }
                 Some(w) => return Err(e(format!("expected account, found {w:?}"))),
             };
             Ok(Cond::Global {

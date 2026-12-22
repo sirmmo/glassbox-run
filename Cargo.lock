@@ -10,7 +10,7 @@ checksum = "37a76d51eeaf70eaafbb372bb3c522185c597e4b7b7e7184ccd8777ce7f14e77"
 
 [[package]]
 name = "glassbox-run"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glassbox",
 ]

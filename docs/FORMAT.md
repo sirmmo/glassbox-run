@@ -3,11 +3,11 @@
 What a GlassBox run is written in, and what comes out of it: the scenario file, the rule
 script, the meta-descriptors, the tick they are run by, and the records of the run.
 
-This describes what `glassbox-run` 0.1.0 reads and writes, with the `glassbox` crate 0.1 for
-the rule language. It is taken from the code (`src/scenario.rs`, `src/meta.rs`, `src/engine.rs`,
-`src/sim.rs`, `src/output.rs`, `src/csv.rs`, and `script.rs` and `engine.rs` of the crate), and
-where a behaviour is an accident of the code rather than a choice it is listed under
-[Quirks](#11-quirks-and-what-is-not-defined), not hidden.
+This is **format 0.2**: what `glassbox-run` 0.2.0 reads and writes, with the `glassbox` crate
+0.1 for the rule language. It is taken from the code (`src/scenario.rs`, `src/meta.rs`,
+`src/engine.rs`, `src/sim.rs`, `src/output.rs`, `src/csv.rs`, and `script.rs` and `engine.rs`
+of the crate). What changed since 0.1, what was decided to keep, and what the rule language of
+the crate does differently is under [Decisions and limits](#11-decisions-and-limits).
 
 1. [Files](#1-files)
 2. [Lexical rules](#2-lexical-rules)
@@ -19,7 +19,7 @@ where a behaviour is an accident of the code rather than a choice it is listed u
 8. [The tick](#8-the-tick)
 9. [Agents](#9-agents)
 10. [Output](#10-output)
-11. [Quirks and what is not defined](#11-quirks-and-what-is-not-defined)
+11. [Decisions and limits](#11-decisions-and-limits)
 12. [Grammar](#12-grammar)
 
 ## 1. Files
@@ -39,6 +39,11 @@ An included file is a scenario like any other: its declarations and events are a
 in the order they were met, into one set of rules; `meta` blocks from all of them are compiled
 together, so one can require another from any file.
 
+A scenario says which format it is written in with a line `glassbox 0.2`, by habit its first.
+A runner refuses a file of a later version than it reads, and reads one of an earlier version,
+or one that names none, as its own. Script files carry no version: the line belongs before
+`---`.
+
 A scenario is the whole run: there is no other input. The same scenario gives the same output,
 bit for bit.
 
@@ -46,8 +51,14 @@ bit for bit.
 
 * A line is split into words at spaces and tabs. There is no quoting and no line continuation:
   a name is one word and cannot hold a space.
-* Before `---`, `#` starts a comment that runs to the end of the line.
-* In a script, `#` and `//` both start a comment.
+* `#` and `//` start a comment that runs to the end of the line, everywhere.
+* Before `---`, the words a line has after everything that was understood are ignored, with a
+  warning `file:line: ignored "<words>"`: `steps 40 years`, `edge a b lenght 3` (the edge is
+  made, with length 1). Warnings are written to the standard error and kept in the output's
+  header. A setting that is understood and cannot apply (`resource Cash global reach 3`) is
+  still an error, and so is every unknown statement in a script.
+* A word that is a whole number is never a name: `7` is the unit, or the account, made in that
+  order. A unit or an account cannot be given such a name.
 * Blank lines mean nothing. Indentation means nothing.
 * Words are case-sensitive: `unitRule`, `atLeast`, `repeatAfter`.
 * A number is what Rust's `f64` parser reads (`3`, `-0.5`, `1e3`), and must be finite. Counts
@@ -65,7 +76,7 @@ bit for bit.
 | place | a node of the graph; has an index (the order it was made), a name, an output factor (1) and a value on every map (0) | `places`, `place`, a `node` event |
 | network | a kind of edge, with a speed: distance covered per tick | `network`, or the first edge that names it |
 | edge | joins two places on one network, with a length; at most one per network between two places | `edge` event |
-| account | holds the global resources; account 0 is the public one | `accounts` |
+| account | holds the global resources; account 0 is the public one. Has a number (the order it was made) and perhaps a name | `accounts`, an `account <name>` event |
 | resource | `local` (held by a unit), `global` (held by the unit's account) or `agent` (sent to the units that need it) | `resource`, `agent`, or first use in a rule |
 | map | a number per place, with decay, diffusion, a minimum and a maximum | `mapdef`, or first use in a rule |
 | unit kind | what rules apply to | `unitdef` only |
@@ -84,6 +95,7 @@ order matters only where noted.
 
 | Line | Meaning | Default |
 | --- | --- | --- |
+| `glassbox <major>.<minor>` | the format the file is written in | this runner's |
 | `places <n>` | adds `n` places named by their index (`0`, `1`, ...) | |
 | `place <name>` | adds a named place; two of the same name is an error | |
 | `accounts <n>` | how many accounts there are (at least 1) | 1 |
@@ -105,6 +117,7 @@ Agent settings, in any order:
 | `reach <n>` | the longest trip, in ticks | 6 |
 | `speed <n>` | multiplies the speed of every network for this agent | 1 |
 | `via <network> ...` | the networks it may use (they must exist by the end of the scenario) | all |
+| `store <n>` | what a sender could not give it keeps for the next tick, up to `n`; the rest is lost | 0: all is lost |
 | `timed` | a load arrives after the whole ticks its trip takes | within the tick |
 | `nearest` | every unit takes from the best sender in reach | senders give in their order |
 | `private` | delivered only to units of the sender's account | to any unit |
@@ -130,19 +143,22 @@ place or a unit that an earlier event made.
 | `node <place> [factor <op>] [<map> <op>] ...` | node-wise event. Makes the place if there is none, then changes its output factor and its values on maps. `place` is a synonym after `at` |
 | `map <map> <place> <op>` | the same, for one map |
 | `factor <place> <op>` | the same, for the factor |
-| `edge <a> <b> [network <id>] [length <n>] [oneway]` | interaction event. Adds the edge, or replaces the one of that network between the two places (in either direction). Network `default`, length 1 (or the length the edge had), both ways unless `oneway` (then from `a` to `b` only). The places must exist and differ; a network not seen before is declared with speed 1 |
+| `edge <a> <b> [network <id>] [length <n>] [oneway\|twoway]` | interaction event. Adds the edge, or changes the one of that network between the two places (in either direction). Network `default`. A new edge has length 1 and goes both ways unless `oneway` (then from `a` to `b` only). An edge that is there keeps its length and its direction unless the event gives them: `oneway` turns it from `a` to `b` as written here, `twoway` opens it. The places must exist and differ; a network not seen before is declared with speed 1 |
 | `cut <a> <b> [network <id>]` | deletion event. Removes the edges between the two places, or that network's only; an error if there is none |
 | `remove node <place>` | removes the place and its edges, kills its units, zeroes its maps. Its index is never used again; a later `node` of the same name makes a new place. Also `remove place` |
-| `unit <kind> <place> [<account>] [as <name>]` | makes a unit. Account 0 if not said. The name must not be that of a living unit |
+| `unit <kind> <place> [<account>] [as <name>]` | makes a unit. Account 0 if not said. The name must not be that of a living unit, nor a number |
 | `remove unit <unit>` | kills the unit |
-| `account <n> <resource> <op>` | changes what an account holds of a global resource |
+| `account <name>` | makes an account with that name, at the next free number. The name must be new and not a number |
+| `account <account> <resource> <op>` | changes what an account holds of a global resource |
 | `stock <unit> <resource> <op>` | changes what a unit holds of a local or agent resource |
 | `offer <unit> [cost <op>] [appeal <op>] [reach <op>]` | changes the unit's standing as a sender of `nearest` agents (see [Agents](#9-agents)); at least one of the three. Each is kept at 0 or more. Cost starts at 0, appeal at 1, reach at no limit; a change (`+=`, `*=`) to a reach that was never set starts from 0 |
 | `meta <name>` | switches a meta-descriptor on |
 | `unmeta <name>` | switches it off |
 
 A `<unit>` is the name given with `as`, or the unit's number in the order units were made
-(from 0, counting the dead). A name is tried first. Only living units are found.
+(from 0, counting the dead). Only living units are found. An `<account>` is its name, or its
+number: those of `accounts <n>` are `0` to `n − 1` and have no name; those made by events
+follow, in the order of the events.
 
 ## 6. Script: rules
 
@@ -163,7 +179,7 @@ Several rules may have the same name.
 | Statement | Meaning |
 | --- | --- |
 | `appliesTo <kind> ...` | unit rules only: the kinds it applies to. Default: the kind named as the rule. Each must be a `unitdef` |
-| `rate <n>` | runs every `n` ticks (rounded, at least 1). Default 1 |
+| `rate <n> [together]` | runs every `n` ticks (rounded, at least 1). Default 1. Each unit (each place) has its own turn, unless `together`: see [The tick](#8-the-tick) |
 | `local <R> in <n>` | input: taken from the unit |
 | `global <R> in <n>` | input: taken from the unit's account |
 | `agent <R> in <n>` | input: taken from the unit, which agents refill |
@@ -203,7 +219,7 @@ in `area`.
 ```text
 meta <name>
     at <time>
-    when global <R> <cmp> <n> [account <a>]
+    when global <R> <cmp> <n> [account <account>]
     when metric <M> <cmp> <n>
     requires <meta> ...
     <change>
@@ -218,8 +234,9 @@ exactly what was there.
 
 **Becoming active.** A meta-descriptor with `at`, `when` or `requires` is automatic: it becomes
 active by itself, once, at the first tick where its time has come, every `requires` is active
-and every `when` holds. `when global` reads account 0 unless told; `when metric` reads the
-metric's count of the tick before. One with none of the three is switched by `meta` and
+and every `when` holds. `when global` reads account 0 unless told (an account that an event
+makes later can be named: the condition does not hold until it is there); `when metric` reads
+the metric's count of the tick before. One with none of the three is switched by `meta` and
 `unmeta` events only. An event that switches a meta-descriptor by hand, on or off, stops it
 switching by itself for the rest of the run. Automatic switching never switches off.
 
@@ -230,6 +247,7 @@ switching by itself for the rest of the run. Automatic switching never switches 
 | `network <id> speed <op>` | the speed of a network (kept at 0 or more) |
 | `agent <R> reach <op>` | the reach of an agent (0 or more) |
 | `agent <R> speed <op>` | its speed (0 or more) |
+| `agent <R> store <op>` | what its senders keep for the next tick (0 or more) |
 | `agent <R> via <network> ...` | the networks it may use; none: all |
 | `agent <R> private on\|off`, `timed on\|off`, `nearest on\|off` | how it delivers |
 | `map <M> decay\|diffuse\|min\|max <op>` | a setting of a map |
@@ -253,10 +271,12 @@ meta-descriptors that are ready are switched on (one may make another ready). Th
 1. **Metrics and the counts of deliveries are set to 0.**
 2. **Unit rules**, unit by unit in the order units were made, each unit's rules in the order
    of the script. A rule of rate *n* runs for unit number *i* when `(tick + i) mod n = 0`, so
-   units do not all fire on the same tick.
+   units do not all fire on the same tick; a rule written `rate n together` runs for all its
+   units when `tick mod n = 0`.
 3. **Agents** (next section).
 4. **Map rules**, rule by rule, on every living place. Rule number *k* of rate *n* runs on
-   place number *p* when `(tick + p + k) mod n = 0`.
+   place number *p* when `(tick + p + k) mod n = 0`, or with `together` on every place when
+   `tick mod n = 0`.
 5. **Diffusion, then decay**, map by map. A place with neighbours loses `value × diffuse`,
    shared evenly among them (all of them work from the values before the step). Then every
    value is multiplied by `1 − decay` and kept between `min` and `max`.
@@ -307,11 +327,13 @@ For each agent resource, in the order resources were declared:
    after it left. The time is that of the speeds in force when it left.
 6. **Traces.** For each load, every agent rule of the resource adds its `area` amounts, times
    the load, on the places of the route.
-7. What a sender could not give is counted as undelivered and is gone: an outbox does not
-   carry over.
+7. **What is left.** What a sender could not give it keeps for the next tick, up to the
+   agent's `store`; the rest is counted as undelivered and is gone. What is kept is offered
+   again with what the unit makes next, and the limit holds on the sum. Without `store`
+   nothing is kept.
 
-With every edge of length 1, every speed 1, and no `timed` or `nearest` agent, a tick gives
-the same state as `glassbox::step`, bit for bit.
+With every edge of length 1, every speed 1, and no `timed` or `nearest` agent, no `store` and
+no rule `together`, a tick gives the same state as `glassbox::step`, bit for bit.
 
 ## 10. Output
 
@@ -337,6 +359,8 @@ double; an infinite value is the string `"inf"` or `"-inf"`.
 | Field | Value |
 | --- | --- |
 | `runner` | `glassbox-run <version>` |
+| `format` | the format the runner reads, `0.2` |
+| `accounts` | the name of each account, its number for those that have none |
 | `places`, `networks`, `maps`, `resources`, `metrics`, `unitdefs`, `metas` | the names, in index order: every index in a tick record points into these |
 | `warnings` | what the scripts said they do not simulate |
 
@@ -354,7 +378,7 @@ double; an infinite value is the string `"inf"` or `"-inf"`.
 | `accounts` | `accounts[account][resource]`; 0 for resources that are not global |
 | `units` | each `{def, place, account, alive, stock[resource], satisfaction}` |
 | `metrics` | this tick's count of each metric |
-| `delivered`, `undelivered`, `in_transit` | by resource: delivered this tick, lost this tick, on its way now |
+| `delivered`, `undelivered`, `in_transit`, `stored` | by resource: delivered this tick, lost this tick, on its way now, kept by senders for the next tick |
 
 ### CSV tables
 
@@ -363,69 +387,84 @@ is an empty field.
 
 | File | Rows | Columns |
 | --- | --- | --- |
-| `ticks.csv` | one per tick | `tick, places, edges, units, metas`, then `metric_<M>`, then `delivered_<R>, undelivered_<R>, in_transit_<R>` per agent resource, `speed_<N>` per network, `sum_<M>` per map |
+| `ticks.csv` | one per tick | `tick, places, edges, units, metas`, then `metric_<M>`, then `delivered_<R>, undelivered_<R>, in_transit_<R>, stored_<R>` per agent resource, `speed_<N>` per network, `sum_<M>` per map |
 | `events.csv` | one per event applied | `tick, event` |
 | `flows.csv` | one per unit that sent to another, per tick | `tick, resource, from_unit, from, from_place, to_unit, to, to_place, amount, time, length, hops` |
 | `od.csv` | one per pair of units, at the end | `resource, from_unit, from, from_place, to_unit, to, to_place, amount, ticks, first_tick, last_tick, mean_time, mean_length, mean_hops` (means weighted by amount) |
 | `places.csv` | every `--every` ticks and at the end: one per place with a unit or a non-zero map | `tick, place, units`, then one column per map |
 | `units.csv` | same | `tick, unit, name, def, place, account, satisfaction, offer_cost, offer_appeal, offer_reach`, then one column per local and agent resource |
-| `accounts.csv` | same | `tick, account`, then one column per global resource |
+| `accounts.csv` | same | `tick, account, name`, then one column per global resource |
 
 In `flows.csv` and `od.csv`, `from_unit` and `to_unit` are unit numbers, `from` and `to` their
 names (empty if none). A load is counted when it leaves, also for timed agents; `time` is in
 ticks, `length` in the scenario's unit of length, `hops` the edges crossed.
 
-## 11. Quirks and what is not defined
+## 11. Decisions and limits
 
-These are what the code does today. Each is a decision still to take.
+### Changed in 0.2
 
-1. **No version line.** A file does not say which format it is written in.
-2. **`place <name> ...` at time 0 is a declaration**, and the rest of the line is dropped
-   without a warning: `place town Soil 4` does not set Soil. Use `node town Soil 4`.
-3. **Replacing an edge resets its direction.** `edge a b length 2` on a one-way edge makes it
-   two-way again; the length is kept when not given, `oneway` is not.
-4. **Comments differ.** `//` is a comment in a script and part of a word before `---`.
-5. **Unit numbers and names share a space.** A unit named `7` hides unit number 7.
-6. **A resource's reach is rounded** to a whole number for the crate's own tick
-   (`glassbox::step`); the runner uses it as written.
-7. **`rules` and `include` paths** are relative to the first scenario's directory, not to the
-   file that names them.
-8. **Unknown trailing words are refused in most lines but not all**: `places 3 extra`,
-   `steps 5 extra` and `accounts 2 extra` are read without complaint.
-9. **Standing is per unit, not per resource.** A unit that sends two `nearest` resources has
-   one cost, one appeal and one reach for both.
-10. **`when` cannot test a map or a unit**, only a global resource or a metric.
-11. **An outbox does not carry over**: what a `nearest` sender cannot place in a tick is lost,
-    so a producer cannot build up a stock to sell later.
-12. **No names for accounts**, and no way to make an account during a run.
-13. **Staggering** (`(tick + index) mod rate`) is fixed; a rule cannot ask to run on the same
-    tick for all its units.
+| Was | Is |
+| --- | --- |
+| a file did not say its format | `glassbox 0.2` |
+| replacing an edge made it two-way again | an edge keeps its direction unless told; `twoway` |
+| `//` was a comment in a script only | `//` is a comment everywhere |
+| a unit named `7` hid unit number 7 | a number is never a name |
+| a reach that is not whole was rounded for GlassBox's own tick | it counts its whole part there (2.7: 2 steps), as it does on edges of length 1 here |
+| unknown words were an error on some lines and dropped silently on others | they are ignored with a warning on every line before `---` |
+| what a sender could not give was lost | `store <n>` keeps up to `n` of it |
+| accounts had numbers only and were all made at the start | `account <name>` makes one, at any time |
+| a rule's units always had each its own turn | `rate <n> together` |
+
+A scenario of 0.1 reads the same in 0.2 and gives the same output, except one that relied on
+an edge losing its direction, on a unit named with a number, or on `//` inside a word.
+
+### Kept as it is
+
+* **`place <name> ...` at time 0 is a declaration.** What follows the name is ignored, now with
+  a warning: `place town Soil 4` does not set Soil. Use `node town Soil 4`.
+* **`rules` and `include` paths** are relative to the first scenario's directory, not to the
+  file that names them.
+* **Standing is per unit, not per resource.** A unit that sends two `nearest` resources has
+  one cost, one appeal and one reach for both.
+* **`when` tests a global resource or a metric**, not a map or a unit.
+
+### Where the rule language of the crate differs
+
+The script is compiled by the `glassbox` crate, which other programs use too (its own `step`,
+the JavaScript port). Three things of this format stop at its door:
+
+* an unknown statement in a rule block is an error there, not a warning;
+* `together` is read by this runner only: `glassbox::step` gives every unit its own turn;
+* `store`, names of accounts and the version line are the runner's, and mean nothing to a
+  program that reads the script alone.
 
 ## 12. Grammar
 
 ```ebnf
 scenario    = { line } [ "---" script ] ;
-line        = declaration | [ "at" number ] event ;
+line        = ( declaration | [ "at" number ] event ) { word } ;   (* words left over: a warning *)
 
-declaration = "places" count | "place" name | "accounts" count | "steps" count
+declaration = "glassbox" version
+            | "places" count | "place" name | "accounts" count | "steps" count
             | "network" id [ "speed" number ]
             | "unitdef" id { word }
             | "mapdef" id { ( "decay" | "diffuse" | "min" | "max" ) number }
             | "resource" id ( "local" | "global" | "agent" { setting } )
             | "agent" id { setting }
             | ( "include" | "rules" ) path ;
-setting     = "reach" number | "speed" number | "via" id { id }
+setting     = "reach" number | "speed" number | "store" number | "via" id { id }
             | "timed" | "nearest" | "private" ;
 
 event       = ( "node" | "place" ) name { "factor" op | id op }
             | "map" id name op
             | "factor" name op
-            | "edge" name name { "network" id | "length" number | "oneway" }
+            | "edge" name name { "network" id | "length" number | "oneway" | "twoway" }
             | "cut" name name [ "network" id ]
             | "remove" ( "node" | "place" ) name
             | "remove" "unit" unit
-            | "unit" id name [ count ] [ "as" name ]
-            | "account" count id op
+            | "unit" id name [ account ] [ "as" name ]
+            | "account" name
+            | "account" account id op
             | "stock" unit id op
             | "offer" unit { ( "cost" | "appeal" | "reach" ) op }
             | ( "meta" | "unmeta" ) id ;
@@ -439,7 +478,7 @@ block       = ( "unitRule" | "rule" ) id { unitstmt } "end"
 
 unitstmt    = "appliesTo" id { id } | flow | mapstmt ;
 flow        = [ "local" | "global" | "agent" ] id ( "in" | "out" ) number ;
-mapstmt     = "rate" number
+mapstmt     = "rate" number [ "together" ]
             | [ "test" ] "map" id cmp number
             | [ "test" ] "global" id cmp number            (* unit rules only *)
             | "map" id ( "in" | "out" ) number [ "radius" number ]
@@ -450,11 +489,11 @@ agentstmt   = "condition" "resource=" id
             | "area" [ "-map=" id ] id number [ number ] ;
 
 metastmt    = "at" number
-            | "when" "global" id cmp number [ "account" count ]
+            | "when" "global" id cmp number [ "account" account ]
             | "when" "metric" id cmp number
             | "requires" id { id }
             | "network" id "speed" op
-            | "agent" id ( ( "reach" | "speed" ) op | "via" { id }
+            | "agent" id ( ( "reach" | "speed" | "store" ) op | "via" { id }
                          | ( "private" | "timed" | "nearest" ) ( "on" | "off" ) )
             | "map" id ( "decay" | "diffuse" | "min" | "max" ) op
             | "rule" id ( ( "rate" | "inputs" | "outputs" ) op
@@ -463,4 +502,6 @@ metastmt    = "at" number
 cmp         = "atLeast" | "atMost" | "greater" | "less" | "is" ;
 op          = [ "=" | "+=" | "-=" | "*=" | "/=" ] number ;     (* one word, no space *)
 unit        = name | count ;
+account     = name | count ;
+version     = count "." count ;                               (* one word *)
 ```

@@ -1,7 +1,7 @@
 [package]
 name = "glassbox-run"
 description = "A headless runner for GlassBox simulations on a graph that changes over time"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.75"
 license = "GPL-3.0-or-later"

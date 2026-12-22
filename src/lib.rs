@@ -46,7 +46,7 @@ pub mod graph;
 pub mod meta;
 pub mod output;
 pub mod scenario;
-mod sim;
+pub mod sim;
 
 pub use glassbox::Error;
 pub use scenario::Scenario;

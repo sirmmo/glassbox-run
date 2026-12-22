@@ -5,7 +5,40 @@ use glassbox::{Error, ResourceDef, Rules, Scope, State};
 use crate::engine::{tick_with, Flow, Shipment, Standing};
 use crate::graph::{Edge, Graph};
 use crate::meta::{self, Agent, Meta, Params};
-use crate::scenario::{Event, Scenario, Timed};
+use crate::scenario::{numeric, Event, Scenario, Timed};
+
+/// The account a word means: a number is the account made in that order, anything else a name.
+pub fn account(names: &[String], word: &str) -> Option<usize> {
+    if numeric(word) {
+        word.parse().ok().filter(|&a| a < names.len())
+    } else {
+        names.iter().position(|n| n == word)
+    }
+}
+
+/// Which unit rules and map rules of a script are written `rate <n> together`, in the order
+/// GlassBox compiles them.
+fn together(text: &str) -> (Vec<bool>, Vec<bool>) {
+    let (mut unit, mut map) = (Vec::new(), Vec::new());
+    let mut kinds = glassbox::KINDS.to_vec();
+    kinds.push("meta");
+    // The script has been compiled: it splits.
+    let blocks = glassbox::split_blocks("", glassbox::tokenize(text), &kinds).unwrap_or_default();
+    for b in blocks {
+        let flag = b
+            .lines
+            .iter()
+            .filter(|l| l.words[0] == "rate")
+            .last()
+            .map_or(false, |l| l.words.get(2).map(String::as_str) == Some("together"));
+        match b.kind.as_str() {
+            "rule" | "unitRule" => unit.push(flag),
+            "mapRule" => map.push(flag),
+            _ => {}
+        }
+    }
+    (unit, map)
+}
 
 #[derive(Clone, Debug)]
 pub struct Sim {
@@ -27,6 +60,8 @@ pub struct Sim {
     pub standing: Vec<Standing>,
     /// The name of each unit that was given one.
     pub unit_names: Vec<Option<String>>,
+    /// The name of each account: its number, for those that were given none.
+    pub account_names: Vec<String>,
     pub timeline: Vec<Timed>,
     next: usize,
     /// How many ticks the scenario asks for.
@@ -55,14 +90,19 @@ impl Sim {
             rules.resources.push(ResourceDef {
                 id: r.id.clone(),
                 scope: r.scope,
-                reach: r.reach.map_or(6, |v| v.round() as u32),
+                // GlassBox's own reach counts whole steps: the whole part of this one.
+                reach: r.reach.map_or(6, |v| v.floor() as u32),
                 private: r.private,
             });
         }
-        let mut warnings = Vec::new();
+        let mut warnings = sc.warnings.clone();
         let mut blocks = Vec::new();
+        let (mut unit_together, mut map_together) = (Vec::new(), Vec::new());
         for (file, text) in &sc.scripts {
             let (w, b) = glassbox::compile(&mut rules, file, text, &["meta"])?;
+            let (u, m) = together(text);
+            unit_together.extend(u);
+            map_together.extend(m);
             warnings.extend(w);
             blocks.extend(b.into_iter().map(|b| (file.clone(), b)));
         }
@@ -73,6 +113,7 @@ impl Sim {
             .map(|r| Agent {
                 reach: f64::from(r.reach),
                 speed: 1.0,
+                store: 0.0,
                 via: Vec::new(),
                 timed: false,
                 nearest: false,
@@ -82,6 +123,7 @@ impl Sim {
             let a = &mut agents[i];
             a.reach = r.reach.unwrap_or(a.reach);
             a.speed = r.speed;
+            a.store = r.store;
             a.timed = r.timed;
             a.nearest = r.nearest;
             for id in &r.via {
@@ -95,9 +137,14 @@ impl Sim {
                 a.via.push(n);
             }
         }
+        // A block that the two readings count differently would shift every flag after it.
+        unit_together.resize(rules.unit_rules.len(), false);
+        map_together.resize(rules.map_rules.len(), false);
         let base = Params {
             unit_rule_off: vec![false; rules.unit_rules.len()],
             map_rule_off: vec![false; rules.map_rules.len()],
+            unit_rule_together: unit_together,
+            map_rule_together: map_together,
             rules,
             networks: sc.networks.clone(),
             agents,
@@ -106,7 +153,16 @@ impl Sim {
         // Meta blocks are compiled together, so that one can require another from any file.
         let file = blocks.first().map_or(sc.file.clone(), |(f, _)| f.clone());
         let blocks: Vec<_> = blocks.into_iter().map(|(_, b)| b).collect();
-        let metas = meta::compile(&base, sc.accounts, &file, &blocks)?;
+        // The accounts a `when` can name: those declared, then those the events make, which
+        // get their numbers in the order of the timeline.
+        let account_names: Vec<String> = (0..sc.accounts).map(|a| a.to_string()).collect();
+        let mut all_accounts = account_names.clone();
+        for ev in &sc.timeline {
+            if let Event::NewAccount { name } = &ev.event {
+                all_accounts.push(name.clone());
+            }
+        }
+        let metas = meta::compile(&base, &all_accounts, &file, &blocks)?;
 
         let mut graph = Graph::default();
         for p in &sc.places {
@@ -124,6 +180,7 @@ impl Sim {
             flows: Vec::new(),
             standing: Vec::new(),
             unit_names: Vec::new(),
+            account_names,
             timeline: sc.timeline,
             next: 0,
             steps: sc.steps,
@@ -214,12 +271,28 @@ impl Sim {
         self.params = p;
     }
 
+    /// The living unit a word means: a number is the unit made in that order, anything else
+    /// a name.
     fn unit(&self, name: &str) -> Option<usize> {
-        self.unit_names
-            .iter()
-            .position(|n| n.as_deref() == Some(name))
-            .or_else(|| name.parse().ok().filter(|&i| i < self.state.units.len()))
-            .filter(|&i| self.state.units[i].alive)
+        if numeric(name) {
+            name.parse().ok().filter(|&i| i < self.state.units.len())
+        } else {
+            self.unit_names
+                .iter()
+                .position(|n| n.as_deref() == Some(name))
+        }
+        .filter(|&i| self.state.units[i].alive)
+    }
+
+    /// What senders keep of each agent resource for the next tick, by resource.
+    pub fn stored(&self) -> Vec<f64> {
+        let mut v = vec![0.0; self.params.rules.resources.len()];
+        for u in self.state.units.iter().filter(|u| u.alive) {
+            for (x, o) in v.iter_mut().zip(&u.outbox) {
+                *x += o;
+            }
+        }
+        v
     }
 
     fn apply(&mut self, ev: &Timed) -> Result<(), Error> {
@@ -265,14 +338,20 @@ impl Sim {
                 if a == b {
                     return Err(e("an edge joins two places".into()));
                 }
-                let old = self.graph.edge(a, b, *network);
-                let length = length.unwrap_or(old.map_or(1.0, |i| self.graph.edges[i].length));
+                let old = self.graph.edge(a, b, *network).map(|i| self.graph.edges[i].clone());
+                let length = length.unwrap_or(old.as_ref().map_or(1.0, |e| e.length));
+                // An edge that is there keeps its direction unless the event gives one.
+                let (a, b, oneway) = match (oneway, old) {
+                    (Some(o), _) => (a, b, *o),
+                    (None, Some(e)) => (e.a, e.b, e.oneway),
+                    (None, None) => (a, b, false),
+                };
                 self.graph.set_edge(Edge {
                     a,
                     b,
                     network: *network,
                     length,
-                    oneway: *oneway,
+                    oneway,
                 });
             }
             Event::Cut { a, b, network } => {
@@ -305,15 +384,17 @@ impl Sim {
                     .unit(def)
                     .ok_or_else(|| e(format!("there is no unitdef {def:?}")))?;
                 let p = place(&self.graph, at)?;
-                if *account >= self.state.accounts.len() {
-                    return Err(e(format!("there is no account {account}")));
-                }
+                let account = match account {
+                    None => 0,
+                    Some(a) => crate::sim::account(&self.account_names, a)
+                        .ok_or_else(|| e(format!("there is no account {a:?}")))?,
+                };
                 if let Some(n) = name {
                     if self.unit(n).is_some() {
                         return Err(e(format!("there is already a unit {n:?}")));
                     }
                 }
-                self.state.add_unit(&self.params.rules, d, p, *account);
+                self.state.add_unit(&self.params.rules, d, p, account);
                 self.unit_names.push(name.clone());
             }
             Event::RemoveUnit { unit } => {
@@ -333,12 +414,18 @@ impl Sim {
                     .resource(resource)
                     .filter(|&r| self.params.rules.resources[r].scope == Scope::Global)
                     .ok_or_else(|| e(format!("there is no global resource {resource:?}")))?;
-                let a = self
-                    .state
-                    .accounts
-                    .get_mut(*account)
-                    .ok_or_else(|| e(format!("there is no account {account}")))?;
+                let a = crate::sim::account(&self.account_names, account)
+                    .ok_or_else(|| e(format!("there is no account {account:?}")))?;
+                let a = &mut self.state.accounts[a];
                 a[r] = value.apply(a[r]);
+            }
+            Event::NewAccount { name } => {
+                if self.account_names.contains(name) {
+                    return Err(e(format!("there is already an account {name:?}")));
+                }
+                self.account_names.push(name.clone());
+                self.state.accounts.push(Vec::new());
+                self.state.sync(&self.params.rules, self.graph.len());
             }
             Event::Stock {
                 unit,

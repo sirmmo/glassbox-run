@@ -29,8 +29,11 @@ pub fn strings<S: AsRef<str>>(v: impl IntoIterator<Item = S>) -> String {
 pub fn header(sim: &Sim) -> String {
     let r = &sim.params.rules;
     format!(
-        "{{\"type\":\"header\",\"runner\":\"glassbox-run {}\",\"places\":{},\"networks\":{},\"maps\":{},\"resources\":{},\"metrics\":{},\"unitdefs\":{},\"metas\":{},\"warnings\":{}}}",
+        "{{\"type\":\"header\",\"runner\":\"glassbox-run {}\",\"format\":\"{}.{}\",\"accounts\":{},\"places\":{},\"networks\":{},\"maps\":{},\"resources\":{},\"metrics\":{},\"unitdefs\":{},\"metas\":{},\"warnings\":{}}}",
         env!("CARGO_PKG_VERSION"),
+        crate::scenario::FORMAT.0,
+        crate::scenario::FORMAT.1,
+        strings(&sim.account_names),
         strings(&sim.graph.names),
         strings(sim.params.networks.iter().map(|n| &n.id)),
         strings(r.maps.iter().map(|m| &m.id)),
@@ -80,7 +83,7 @@ pub fn tick(sim: &Sim, events: &[String]) -> String {
     let mut out = String::new();
     write!(
         out,
-        "{{\"type\":\"tick\",\"tick\":{},\"events\":{},\"metas\":{},\"speeds\":{},\"edges\":[{}],\"alive\":[{}],\"maps\":[{}],\"accounts\":[{}],\"units\":[{}],\"metrics\":{},\"delivered\":{},\"undelivered\":{},\"in_transit\":{}}}",
+        "{{\"type\":\"tick\",\"tick\":{},\"events\":{},\"metas\":{},\"speeds\":{},\"edges\":[{}],\"alive\":[{}],\"maps\":[{}],\"accounts\":[{}],\"units\":[{}],\"metrics\":{},\"delivered\":{},\"undelivered\":{},\"in_transit\":{},\"stored\":{}}}",
         s.tick,
         strings(events),
         strings(sim.active.iter().map(|&m| &sim.metas[m].name)),
@@ -94,6 +97,7 @@ pub fn tick(sim: &Sim, events: &[String]) -> String {
         list(&s.delivered),
         list(&s.undelivered),
         list(&sim.in_transit()),
+        list(&sim.stored()),
     )
     .unwrap();
     out

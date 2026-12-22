@@ -1,6 +1,6 @@
 //! The graph changes by events, the structures by meta-descriptors, and agents take time.
 
-use glassbox_run::Sim;
+use glassbox_run::{Scenario, Sim};
 
 /// A farm at one end of a line of places and a mill at the other, with the header given.
 fn sim(head: &str, script: &str) -> Sim {
@@ -286,4 +286,156 @@ fn nearest_agents_weigh_the_cost_and_the_appeal_of_a_sender() {
     assert_eq!(run("offer far appeal 4 reach 3\n"), vec![1]);
     assert_eq!(run("offer near appeal 0\noffer far reach 2\n"), Vec::<usize>::new());
     assert!(glassbox_run::Sim::parse("t.scn", "place a\noffer nobody appeal 2\n").is_err());
+}
+
+#[test]
+fn a_scenario_names_its_format() {
+    assert_eq!(Scenario::parse("t", "glassbox 0.2\nplaces 1\n").unwrap().format, Some((0, 2)));
+    assert_eq!(Scenario::parse("t", "glassbox 0.1\n").unwrap().format, Some((0, 1)));
+    assert_eq!(Scenario::parse("t", "places 1\n").unwrap().format, None);
+    let e = Scenario::parse("t", "glassbox 9.0\n").unwrap_err();
+    assert!(e.message.contains("reads up to 0.2"), "{e}");
+    assert!(Scenario::parse("t", "glassbox two\n").is_err());
+}
+
+#[test]
+fn an_edge_keeps_its_direction_unless_told() {
+    let mut s = Sim::parse(
+        "t",
+        "places 2\nsteps 4\nedge 0 1 oneway\nat 1 edge 1 0 length 2\nat 2 edge 1 0 oneway\nat 3 edge 0 1 twoway\n",
+    )
+    .unwrap();
+    s.step().unwrap();
+    let e = s.graph.edges[0].clone();
+    assert_eq!((e.a, e.b, e.oneway, e.length), (0, 1, true, 1.0));
+    s.step().unwrap(); // a new length, written the other way round: still from 0 to 1
+    let e = s.graph.edges[0].clone();
+    assert_eq!((e.a, e.b, e.oneway, e.length), (0, 1, true, 2.0));
+    s.step().unwrap(); // a direction given: the one written
+    let e = s.graph.edges[0].clone();
+    assert_eq!((e.a, e.b, e.oneway, e.length), (1, 0, true, 2.0));
+    s.step().unwrap();
+    assert!(!s.graph.edges[0].oneway);
+    assert_eq!(s.graph.edges.len(), 1);
+}
+
+#[test]
+fn comments_and_trailing_words() {
+    // `//` is a comment before `---` too; words that mean nothing are ignored with a warning.
+    let s = Sim::parse(
+        "t",
+        "places 2 extra // two\nsteps 3 more\nplace town Soil 4\nmapdef Soil max 9 colour red\nunitdef farm\nunit farm town 0 as f now\nedge 0 1 lenght 3\noffer f cost 1 wrong 2\n",
+    )
+    .unwrap();
+    assert_eq!(s.graph.len(), 3);
+    assert_eq!(s.steps, 3);
+    let w = s.warnings.join("\n");
+    for ignored in ["\"extra\"", "\"more\"", "\"Soil 4\"", "\"colour red\"", "\"now\"", "\"lenght 3\"", "\"wrong 2\""] {
+        assert!(w.contains(ignored), "{ignored} in {w}");
+    }
+    assert_eq!(s.warnings.len(), 7);
+    assert!(w.contains("t:3: ignored"), "{w}");
+    assert_eq!(s.graph.edges[0].length, 1.0);
+    // A known setting that cannot apply is still an error.
+    assert!(Sim::parse("t", "resource Cash global reach 3\n").is_err());
+}
+
+#[test]
+fn numbers_are_units_and_names_are_names() {
+    let e = Sim::parse("t", "places 1\nunitdef farm\nunit farm 0 as 7\n").unwrap_err();
+    assert!(e.message.contains("cannot be named 7"), "{e}");
+    let s = Sim::parse(
+        "t",
+        "places 1\nunitdef farm\nunit farm 0 as a\nunit farm 0 as b\nstock 1 Wood 5\nstock a Wood 2\n---\nunitRule farm\n Wood in 0\nend\n",
+    )
+    .unwrap();
+    let wood = s.params.rules.resource("Wood").unwrap();
+    assert_eq!(s.state.units[0].stock[wood], 2.0);
+    assert_eq!(s.state.units[1].stock[wood], 5.0);
+}
+
+#[test]
+fn accounts_have_names_and_can_be_made_during_a_run() {
+    let mut s = Sim::parse(
+        "t",
+        "places 1\nsteps 3\nunitdef bank\naccount crown\naccount crown Cash 4\nunit bank 0 crown as b\nat 2 account guild\nat 2 account guild Cash 10\nat 2 unit bank 0 guild\n---\nunitRule bank\n global Cash out 1\nend\nmeta rich\n when global Cash atLeast 11 account guild\n rule bank outputs *=2\nend\n",
+    )
+    .unwrap();
+    let cash = s.params.rules.resource("Cash").unwrap();
+    assert_eq!(s.account_names, ["0", "crown"]);
+    s.step().unwrap();
+    assert_eq!(s.state.accounts[1][cash], 5.0);
+    assert!(!s.is_active("rich")); // its account is not there yet
+    s.step().unwrap();
+    s.step().unwrap();
+    assert_eq!(s.account_names, ["0", "crown", "guild"]);
+    assert_eq!(s.state.accounts[2][cash], 11.0);
+    assert_eq!(s.state.units[1].account, 2);
+    s.step().unwrap();
+    assert!(s.is_active("rich"));
+    assert!(Sim::parse("t", "account 7\n").is_err());
+    assert!(Sim::parse("t", "account a\naccount a\n").is_err());
+    assert!(Sim::parse("t", "places 1\nunitdef bank\nunit bank 0 nobody\n").is_err());
+}
+
+#[test]
+fn a_sender_stores_what_it_could_not_give_up_to_a_limit() {
+    let text = |store: &str| {
+        format!(
+            "places 2\nsteps 6\nagent Stone reach 5 {store}\nunitdef quarry\nunitdef site\nunit quarry 0\nat 3 edge 0 1\nat 3 unit site 1\n---\nunitRule quarry\n agent Stone out 2\nend\nunitRule site\n agent Stone in 50\nend\n"
+        )
+    };
+    let stone = |s: &Sim| s.params.rules.resource("Stone").unwrap();
+    // Without `store`, what nobody takes is lost every tick.
+    let mut s = Sim::parse("t", &text("")).unwrap();
+    for _ in 0..3 {
+        s.step().unwrap();
+        assert_eq!(s.state.undelivered[stone(&s)], 2.0);
+        assert_eq!(s.stored()[stone(&s)], 0.0);
+    }
+    s.step().unwrap();
+    assert_eq!(s.state.delivered[stone(&s)], 2.0);
+    // With `store 5` it piles up to 5, the rest is lost, and the pile goes when there is a taker.
+    let mut s = Sim::parse("t", &text("store 5")).unwrap();
+    let r = stone(&s);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        s.step().unwrap();
+        seen.push((s.stored()[r], s.state.undelivered[r], s.state.delivered[r]));
+    }
+    assert_eq!(seen, [(2.0, 0.0, 0.0), (4.0, 0.0, 0.0), (5.0, 1.0, 0.0), (0.0, 0.0, 7.0)]);
+    // A meta-descriptor can change the limit.
+    let mut s = Sim::parse("t", &format!("{}meta sheds\n at 1\n agent Stone store 3\nend\n", text("store 5"))).unwrap();
+    s.step().unwrap();
+    s.step().unwrap();
+    assert_eq!(s.stored()[r], 3.0);
+}
+
+#[test]
+fn a_rule_can_run_for_all_its_units_together() {
+    let text = |rate: &str| {
+        format!(
+            "places 3\nsteps 4\nunitdef mill\nunit mill 0\nunit mill 1\nunit mill 2\n---\nunitRule mill\n {rate}\n Flour out 1\n log Runs\nend\nmapRule rain\n {rate}\n map Water out 1\nend\n"
+        )
+    };
+    let runs = |text: String| -> Vec<f64> {
+        let mut s = Sim::parse("t", &text).unwrap();
+        (0..4).map(|_| { s.step().unwrap(); s.state.metrics[0] }).collect()
+    };
+    // Each unit has its own turn: one of the three runs every tick.
+    assert_eq!(runs(text("rate 3")), [1.0, 1.0, 1.0, 1.0]);
+    // Together: all three on ticks 0 and 3, none between.
+    assert_eq!(runs(text("rate 3 together")), [3.0, 0.0, 0.0, 3.0]);
+    let mut s = Sim::parse("t", &text("rate 3 together")).unwrap();
+    s.step().unwrap();
+    assert_eq!(s.state.maps[0], [1.0, 1.0, 1.0]);
+    s.step().unwrap();
+    assert_eq!(s.state.maps[0], [1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_reach_that_is_not_whole_counts_whole_steps_for_glassbox() {
+    let s = Sim::parse("t", "agent Flour reach 2.7\n").unwrap();
+    assert_eq!(s.params.rules.resources[0].reach, 2);
+    assert_eq!(s.params.agents[0].reach, 2.7);
 }

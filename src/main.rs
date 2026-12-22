@@ -74,10 +74,10 @@ fn options() -> Result<Options, String> {
 
 fn run(o: &Options) -> Result<(), String> {
     let mut sim = Sim::load(&o.scenario).map_err(|e| e.to_string())?;
+    for w in &sim.warnings {
+        eprintln!("{w}");
+    }
     if o.check {
-        for w in &sim.warnings {
-            eprintln!("{w}");
-        }
         eprintln!(
             "{}: {} places, {} events, {} rules, {} meta",
             o.scenario,
@@ -209,7 +209,7 @@ fn run(o: &Options) -> Result<(), String> {
                 .filter(|(_, d)| d.scope == glassbox::Scope::Global)
                 .map(|(i, d)| format!("{} {}", d.id, acc[i]))
                 .collect();
-            writeln!(out, "  {a:<24} {}", held.join(", ")).map_err(io)?;
+            writeln!(out, "  {:<24} {}", sim.account_names[a], held.join(", ")).map_err(io)?;
         }
     }
     if let Some(t) = tables {

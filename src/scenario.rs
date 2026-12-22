@@ -32,6 +32,20 @@ use glassbox::{Error, MapDef, Scope};
 
 use crate::meta::{Network, Op};
 
+/// The version of the format this runner reads, as `glassbox <major>.<minor>` at the top of a
+/// scenario. A file of a later version is refused; one that names none is read as this one.
+pub const FORMAT: (u32, u32) = (0, 2);
+
+/// `file:line: ignored "<words>"`: what a line had after everything that was understood.
+fn ignored(file: &str, no: usize, words: &[&str]) -> String {
+    format!("{file}:{no}: ignored {:?}", words.join(" "))
+}
+
+/// Whether a word is a whole number: such a word is never a name (of a unit, of an account).
+pub fn numeric(word: &str) -> bool {
+    word.parse::<u64>().is_ok()
+}
+
 /// One timed change. Places, units, maps and resources are named, and looked up when the
 /// event happens: an event can name a place that an earlier event made.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +62,8 @@ pub enum Event {
         b: String,
         network: usize,
         length: Option<f64>,
-        oneway: bool,
+        /// `oneway` or `twoway`; not said, an edge that is there keeps its direction.
+        oneway: Option<bool>,
     },
     Cut {
         a: String,
@@ -61,16 +76,21 @@ pub enum Event {
     Unit {
         def: String,
         place: String,
-        account: usize,
+        /// A name or a number; account 0 if not said.
+        account: Option<String>,
         name: Option<String>,
     },
     RemoveUnit {
         unit: String,
     },
     Account {
-        account: usize,
+        account: String,
         resource: String,
         value: Op,
+    },
+    /// Makes an account, with a name.
+    NewAccount {
+        name: String,
     },
     Stock {
         unit: String,
@@ -109,6 +129,8 @@ pub struct ResourceDecl {
     pub private: bool,
     pub via: Vec<String>,
     pub speed: f64,
+    /// How much of what a sender could not give it keeps for the next tick.
+    pub store: f64,
     pub timed: bool,
     pub nearest: bool,
     pub file: String,
@@ -130,6 +152,10 @@ pub struct Scenario {
     pub timeline: Vec<Timed>,
     /// File name and text of each script.
     pub scripts: Vec<(String, String)>,
+    /// The version the scenario says it is written in, if it says.
+    pub format: Option<(u32, u32)>,
+    /// What was read and ignored.
+    pub warnings: Vec<String>,
 }
 
 impl Scenario {
@@ -158,6 +184,8 @@ impl Scenario {
             }],
             timeline: Vec::new(),
             scripts: Vec::new(),
+            format: None,
+            warnings: Vec::new(),
         };
         sc.read(file, text, dir, 0)?;
         sc.timeline.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -191,7 +219,9 @@ impl Scenario {
                 script_from = Some(no);
                 break;
             }
+            // `#` and `//` start a comment, as in a script.
             let body = raw.split('#').next().unwrap_or("");
+            let body = body.split("//").next().unwrap_or("");
             let w: Vec<&str> = body.split_whitespace().collect();
             if w.is_empty() {
                 continue;
@@ -261,7 +291,26 @@ impl Scenario {
             x.parse::<u64>()
                 .map_err(|_| e(format!("expected a whole number, found {x:?}")))
         };
+        // What a line has after its last word that means something is ignored, with a warning.
+        let mut rest = match w[0] {
+            "glassbox" | "places" | "place" | "accounts" | "steps" | "include" | "rules" => 2,
+            _ => w.len(),
+        };
         match w[0] {
+            "glassbox" => {
+                let v = arg(1)?;
+                let parsed = v
+                    .split_once('.')
+                    .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
+                    .ok_or_else(|| e(format!("expected a version as 0.2, found {v:?}")))?;
+                if parsed > FORMAT {
+                    return Err(e(format!(
+                        "written for format {v}: this runner reads up to {}.{}",
+                        FORMAT.0, FORMAT.1
+                    )));
+                }
+                self.format = Some(parsed);
+            }
             "places" => {
                 for _ in 0..count(1)? {
                     self.places.push(self.places.len().to_string());
@@ -292,14 +341,17 @@ impl Scenario {
                 }
                 let mut i = 2;
                 while i < w.len() {
-                    let v = num(i + 1)?;
-                    match w[i] {
-                        "decay" => d.decay = v,
-                        "diffuse" => d.diffuse = v,
-                        "min" => d.min = v,
-                        "max" => d.max = v,
-                        k => return Err(e(format!("mapdef: unknown setting {k:?}"))),
-                    }
+                    let field = match w[i] {
+                        "decay" => &mut d.decay,
+                        "diffuse" => &mut d.diffuse,
+                        "min" => &mut d.min,
+                        "max" => &mut d.max,
+                        _ => {
+                            rest = i;
+                            break;
+                        }
+                    };
+                    *field = num(i + 1)?;
                     i += 2;
                 }
                 self.mapdefs.push(d);
@@ -316,7 +368,10 @@ impl Scenario {
                             }
                             self.networks[n].speed = v;
                         }
-                        k => return Err(e(format!("network: unknown setting {k:?}"))),
+                        _ => {
+                            rest = i;
+                            break;
+                        }
                     }
                     i += 2;
                 }
@@ -339,6 +394,7 @@ impl Scenario {
                     private: false,
                     via: Vec::new(),
                     speed: 1.0,
+                    store: 0.0,
                     timed: false,
                     nearest: false,
                     file: file.to_string(),
@@ -347,21 +403,28 @@ impl Scenario {
                 if self.resources.iter().any(|x| x.id == r.id) {
                     return Err(e(format!("there are two resources {}", r.id)));
                 }
-                const KEYS: [&str; 6] = ["reach", "private", "via", "speed", "timed", "nearest"];
+                const KEYS: [&str; 7] =
+                    ["reach", "private", "via", "speed", "store", "timed", "nearest"];
+                let mut travels = false;
                 while i < w.len() {
+                    if !KEYS.contains(&w[i]) {
+                        rest = i;
+                        break;
+                    }
+                    travels = true;
                     match w[i] {
                         "private" => r.private = true,
                         "timed" => r.timed = true,
                         "nearest" => r.nearest = true,
-                        k @ ("reach" | "speed") => {
+                        k @ ("reach" | "speed" | "store") => {
                             let v = num(i + 1)?;
                             if !(v >= 0.0) {
                                 return Err(e(format!("{k} is 0 or more")));
                             }
-                            if k == "reach" {
-                                r.reach = Some(v);
-                            } else {
-                                r.speed = v;
+                            match k {
+                                "reach" => r.reach = Some(v),
+                                "speed" => r.speed = v,
+                                _ => r.store = v,
                             }
                             i += 1;
                         }
@@ -374,11 +437,11 @@ impl Scenario {
                                 return Err(e("via needs a network".into()));
                             }
                         }
-                        k => return Err(e(format!("resource: unknown setting {k:?}"))),
+                        _ => unreachable!("one of KEYS"),
                     }
                     i += 1;
                 }
-                if scope != Scope::Agent && w.len() > 3 {
+                if scope != Scope::Agent && travels {
                     return Err(e(format!(
                         "{} is not an agent resource: it does not travel",
                         r.id
@@ -402,6 +465,9 @@ impl Scenario {
             }
             _ => return Ok(false),
         }
+        if rest < w.len() {
+            self.warnings.push(ignored(file, no, &w[rest..]));
+        }
         Ok(true)
     }
 
@@ -420,12 +486,9 @@ impl Scenario {
                 ))
             })
         };
-        let account = |i: usize| -> Result<usize, Error> {
-            let x = arg(i)?;
-            x.parse::<usize>()
-                .map_err(|_| e(format!("expected an account number, found {x:?}")))
-        };
-        Ok(match w[0] {
+        // Where the words that mean nothing start: they are ignored, with a warning.
+        let mut rest = w.len();
+        let event = match w[0] {
             "node" | "place" => {
                 let mut factor = None;
                 let mut maps = Vec::new();
@@ -444,23 +507,30 @@ impl Scenario {
                     maps,
                 }
             }
-            "map" => Event::Node {
-                place: arg(2)?,
-                factor: None,
-                maps: vec![(arg(1)?, op(3)?)],
-            },
-            "factor" => Event::Node {
-                place: arg(1)?,
-                factor: Some(op(2)?),
-                maps: Vec::new(),
-            },
+            "map" => {
+                rest = 4;
+                Event::Node {
+                    place: arg(2)?,
+                    factor: None,
+                    maps: vec![(arg(1)?, op(3)?)],
+                }
+            }
+            "factor" => {
+                rest = 3;
+                Event::Node {
+                    place: arg(1)?,
+                    factor: Some(op(2)?),
+                    maps: Vec::new(),
+                }
+            }
             "edge" => {
                 let (a, b) = (arg(1)?, arg(2)?);
-                let (mut network, mut length, mut oneway) = (0, None, false);
+                let (mut network, mut length, mut oneway) = (0, None, None);
                 let mut i = 3;
                 while i < w.len() {
                     match w[i] {
-                        "oneway" => oneway = true,
+                        "oneway" => oneway = Some(true),
+                        "twoway" => oneway = Some(false),
                         "network" => {
                             network = self.network(&arg(i + 1)?);
                             i += 1;
@@ -475,7 +545,10 @@ impl Scenario {
                             );
                             i += 1;
                         }
-                        k => return Err(e(format!("edge: unknown setting {k:?}"))),
+                        _ => {
+                            rest = i;
+                            break;
+                        }
                     }
                     i += 1;
                 }
@@ -492,6 +565,7 @@ impl Scenario {
                     None => None,
                     Some(&"network") => {
                         let id = arg(4)?;
+                        rest = 5;
                         Some(
                             self.networks
                                 .iter()
@@ -499,7 +573,10 @@ impl Scenario {
                                 .ok_or_else(|| e(format!("there is no network {id:?}")))?,
                         )
                     }
-                    Some(k) => return Err(e(format!("cut: unknown setting {k:?}"))),
+                    Some(_) => {
+                        rest = 3;
+                        None
+                    }
                 };
                 Event::Cut {
                     a: arg(1)?,
@@ -508,34 +585,68 @@ impl Scenario {
                 }
             }
             "unit" => {
-                let name = match w.get(3..) {
-                    Some(["as", name]) | Some([_, "as", name]) => Some(name.to_string()),
-                    Some([]) | Some([_]) | None => None,
-                    _ => return Err(e("unit: expected `as <name>` at the end".into())),
+                // unit <kind> <place> [<account>] [as <name>]
+                let mut i = 3;
+                let account = match w.get(i) {
+                    Some(&a) if a != "as" => {
+                        i += 1;
+                        Some(a.to_string())
+                    }
+                    _ => None,
                 };
-                let numbered = w.len() > 3 && w[3] != "as";
+                let name = if w.get(i) == Some(&"as") {
+                    let name = arg(i + 1)?;
+                    if numeric(&name) {
+                        return Err(e(format!(
+                            "a unit cannot be named {name}: a number is the unit made in that order"
+                        )));
+                    }
+                    i += 2;
+                    Some(name)
+                } else {
+                    None
+                };
+                rest = i;
                 Event::Unit {
                     def: arg(1)?,
                     place: arg(2)?,
-                    account: if numbered { account(3)? } else { 0 },
+                    account,
                     name,
                 }
             }
-            "remove" => match arg(1)?.as_str() {
-                "unit" => Event::RemoveUnit { unit: arg(2)? },
-                "node" | "place" => Event::RemoveNode { place: arg(2)? },
-                k => return Err(e(format!("remove: expected unit or node, found {k:?}"))),
-            },
-            "account" => Event::Account {
-                account: account(1)?,
-                resource: arg(2)?,
-                value: op(3)?,
-            },
-            "stock" => Event::Stock {
-                unit: arg(1)?,
-                resource: arg(2)?,
-                value: op(3)?,
-            },
+            "remove" => {
+                rest = 3;
+                match arg(1)?.as_str() {
+                    "unit" => Event::RemoveUnit { unit: arg(2)? },
+                    "node" | "place" => Event::RemoveNode { place: arg(2)? },
+                    k => return Err(e(format!("remove: expected unit or node, found {k:?}"))),
+                }
+            }
+            "account" if w.len() == 2 => {
+                let name = arg(1)?;
+                if numeric(&name) {
+                    return Err(e(format!(
+                        "an account cannot be named {name}: a number is the account made in that order"
+                    )));
+                }
+                Event::NewAccount { name }
+            }
+            "account" => {
+                rest = 4;
+                Event::Account {
+                    account: arg(1)?,
+                    resource: arg(2)?,
+                    value: op(3)?,
+                }
+            }
+            "stock" => {
+                rest = 4;
+                Event::Stock {
+                    unit: arg(1)?,
+                    resource: arg(2)?,
+                    value: op(3)?,
+                }
+            }
             "offer" => {
                 let (mut cost, mut appeal, mut reach) = (None, None, None);
                 let mut i = 2;
@@ -544,7 +655,10 @@ impl Scenario {
                         "cost" => cost = Some(op(i + 1)?),
                         "appeal" => appeal = Some(op(i + 1)?),
                         "reach" => reach = Some(op(i + 1)?),
-                        k => return Err(e(format!("offer: expected cost, appeal or reach, found {k:?}"))),
+                        _ => {
+                            rest = i;
+                            break;
+                        }
                     }
                     i += 2;
                 }
@@ -558,12 +672,19 @@ impl Scenario {
                     reach,
                 }
             }
-            "meta" | "unmeta" => Event::Meta {
-                name: arg(1)?,
-                on: w[0] == "meta",
-            },
+            "meta" | "unmeta" => {
+                rest = 2;
+                Event::Meta {
+                    name: arg(1)?,
+                    on: w[0] == "meta",
+                }
+            }
             k => return Err(e(format!("unknown line {k:?}"))),
-        })
+        };
+        if rest < w.len() {
+            self.warnings.push(ignored(file, no, &w[rest..]));
+        }
+        Ok(event)
     }
 }
 

@@ -41,6 +41,7 @@ A scenario is declarations and events, a line `---`, then the GlassBox script.
 
 | Line | Meaning |
 | --- | --- |
+| `glassbox 0.2` | the format the file is written in |
 | `places 5` | places `0` to `4` |
 | `place town` | a named place |
 | `accounts 2` | how many accounts hold global resources (0 is the public one) |
@@ -48,7 +49,7 @@ A scenario is declarations and events, a line `---`, then the GlassBox script.
 | `unitdef farm Farm` | a kind of unit |
 | `mapdef Dust decay 0.3 diffuse 0.1 min 0 max 100` | a map |
 | `resource Cash global` | a resource: `local`, `global` or `agent` |
-| `agent Flour reach 3 via road rail speed 1 timed nearest private` | an agent resource and how its agents travel (same as `resource Flour agent ...`) |
+| `agent Flour reach 3 via road rail speed 1 store 10 timed nearest private` | an agent resource and how its agents travel (same as `resource Flour agent ...`) |
 | `steps 40` | how many ticks to run |
 | `include more.scn`, `rules economy.gbx` | more of these lines, or another script, from a file next to the scenario |
 
@@ -62,12 +63,13 @@ time 0, in the order of the file. An event is in effect from the tick that start
 | --- | --- |
 | `node town factor 0.5 Soil 4` | node-wise event: makes the place if there is none, then sets its features (its output factor and its values on maps). Also written `map Soil town 4`, `factor town 0.5` |
 | `offer mill cost 2 appeal *=1.5 reach 3` | how the units that take from a `nearest` agent weigh what this unit sends (see Agents) |
-| `edge a b network rail length 3 oneway` | interaction event: adds the edge, or changes the one of that network between the two places. Network `default`, length 1 and both ways if not said |
+| `edge a b network rail length 3 oneway` | interaction event: adds the edge, or changes the one of that network between the two places. Network `default`, length 1 and both ways if not said; an edge that is there keeps its length and direction unless told (`oneway`, `twoway`) |
 | `cut a b` | removes the edges between two places (`network rail`: that one only) |
 | `remove node town` | removes a place, its edges and its units |
 | `unit farm town 1 as oldFarm` | a unit: kind, place, account, and a name to call it by later |
 | `remove unit oldFarm` | by name, or by number in the order they were made |
-| `account 1 Cash 20` | a global resource in an account |
+| `account crown` | makes an account with a name |
+| `account 1 Cash 20`, `account crown Cash 20` | a global resource in an account |
 | `stock oldFarm Flour 2` | a resource held by a unit |
 | `meta railways`, `unmeta railways` | switches a meta-descriptor on or off |
 
@@ -90,7 +92,7 @@ meta railways
     when metric Shipments atLeast 3   # and this (the metric's count in the tick before),
     requires steam                    # and only after this other one
     network rail speed *=2
-    agent Flour reach +=2             # also: speed, via <networks>, private|timed|nearest on|off
+    agent Flour reach +=2             # also: speed, store, via <networks>, private|timed|nearest on|off
     map Pollution decay 0.2           # also: diffuse, min, max
     rule mustardFactory rate 5        # also: inputs, outputs, in <R>, out <R>, on, off
 end
@@ -123,6 +125,12 @@ graph. Here:
   The cost is what the load costs before it leaves, in ticks of travel; the appeal is how much
   it is wanted (1 if not said; with 0 nobody takes it). The trip alone is bounded by the agent's reach and, if the sender
   has one, by its own, whichever is less.
+
+* what a sender cannot give in a tick is lost, as in GlassBox, unless the agent has `store <n>`:
+  then the sender keeps up to `n` of it and offers it again in the next tick.
+
+A rule written `rate 10 together` runs for all its units on the same ticks; without `together`
+each unit has its own turn, as in GlassBox.
 
 Maps spread over all edges, whatever their network or direction.
 

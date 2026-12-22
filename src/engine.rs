@@ -184,7 +184,9 @@ pub fn tick_with(
         let (mut fired, mut met) = (0u32, 0.0);
         for &ri in &by_unit[def] {
             let rule = &rules.unit_rules[ri];
-            if (s.tick + i as u64) % u64::from(rule.every.max(1)) != 0 {
+            // Each unit has its own turn, unless the rule is `together`.
+            let turn = if p.unit_rule_together[ri] { 0 } else { i as u64 };
+            if (s.tick + turn) % u64::from(rule.every.max(1)) != 0 {
                 continue;
             }
             fired += 1;
@@ -203,8 +205,8 @@ pub fn tick_with(
             continue;
         }
         for place in 0..n {
-            if g.alive[place] && (s.tick + (place + ri) as u64) % u64::from(rule.every.max(1)) == 0
-            {
+            let turn = if p.map_rule_together[ri] { 0 } else { (place + ri) as u64 };
+            if g.alive[place] && (s.tick + turn) % u64::from(rule.every.max(1)) == 0 {
                 run(rules, graph, s, &rule.body, place, 0, None);
             }
         }
@@ -341,6 +343,16 @@ fn hand(
     }
 }
 
+/// What a sender could not give: it keeps up to `store` of it for the next tick, and the rest
+/// is lost (counted as undelivered).
+fn keep(s: &mut State, store: f64, unit: usize, r: usize, left: f64) {
+    let kept = left.min(store).max(0.0);
+    s.units[unit].outbox[r] += kept;
+    if left - kept > 1e-12 {
+        s.undelivered[r] += left - kept;
+    }
+}
+
 /// Agents: loads on their way arrive, then every unit with agent resources to send gives them
 /// to the nearest units that need them, and agent rules emit along the way. A unit takes up to
 /// twice what its rules need per run, less what it holds and what is on its way to it.
@@ -432,7 +444,7 @@ fn deliver(
             }
             let st = standing.get(i).copied().unwrap_or_default();
             if agent.nearest && !(st.appeal > 0.0) {
-                s.undelivered[r] += left;
+                keep(s, agent.store, i, r, left);
                 continue;
             }
             let (start, account) = (s.units[i].place, s.units[i].account);
@@ -532,10 +544,10 @@ fn deliver(
                 if offers.last().map_or(false, |o| o.from == i) {
                     routes.push((i, left, parent.clone()));
                 } else {
-                    s.undelivered[r] += left;
+                    keep(s, agent.store, i, r, left);
                 }
-            } else if left > 1e-12 {
-                s.undelivered[r] += left;
+            } else {
+                keep(s, agent.store, i, r, left);
             }
         }
         // The offers of the senders that look for the nearest: the cheapest trip first (weighed
@@ -572,10 +584,8 @@ fn deliver(
                 &routes[k].2,
             );
         }
-        for (_, left, _) in routes.drain(..) {
-            if left > 1e-12 {
-                s.undelivered[r] += left;
-            }
+        for (i, left, _) in routes.drain(..) {
+            keep(s, agent.store, i, r, left);
         }
     }
 }

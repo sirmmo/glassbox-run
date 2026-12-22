@@ -1,5 +1,6 @@
 # A valley: a farm upriver, a mill in town, a bakery at the port, and a railway that comes
 # later. Run it with: glassbox-run --summary examples/valley.scn
+glassbox 0.2
 place farmstead
 place ford
 place town
